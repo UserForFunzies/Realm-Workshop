@@ -39,6 +39,9 @@ COL = {
     "campfire": (230, 120, 30), "stone_button": (125, 125, 125), "polished_blackstone_button": (53, 48, 56),
     "rail": (150, 130, 100), "golden_rail": (200, 160, 60), "polished_blackstone_brick_stairs": (48, 42, 49),
     "chest": (160, 110, 40), "barrel": (110, 80, 45),
+    "cracked_stone_bricks": (118, 117, 118), "crying_obsidian": (40, 10, 70), "dripstone_block": (134, 107, 92),
+    "glowstone": (250, 220, 140), "iron_bars": (110, 110, 110), "mossy_stone_bricks": (115, 121, 105),
+    "ochre_froglight": (250, 235, 170), "shroomlight": (240, 150, 70), "smooth_basalt": (60, 60, 64),
 }
 names = [p[0].replace("minecraft:", "") for p in pal]
 missing = sorted({n for n in names if n not in COL})
@@ -134,6 +137,8 @@ def front(path):
 
 
 front(os.path.join(img, "04_skull_front.png"))
+oblique(os.path.join(img, "04b_skull_closeup.png"), yaw_deg=28, elev_deg=8, scale=6,
+        crop=(C - 70, C + 71, zc - 70, zc + 70, Y0 + 110), title="Skull close-up from the south-west")
 
 
 # ---------- skull floor plans

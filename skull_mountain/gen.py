@@ -262,17 +262,19 @@ log("fill done")
 
 # ----------------------------------------------------------------- the skull
 log("skull")
-SX0, SX1 = C - 40, C + 41
-SZ0, SZ1 = ZC - 40, ZC + 45
-SV0, SV1 = -6, 82
+SX0, SX1 = C - 52, C + 53
+SZ0, SZ1 = ZC - 52, ZC + 45
+SV0, SV1 = -6, 92
 uu = np.arange(SX0, SX1)[:, None, None] - C
 vv = np.arange(SV0, SV1)[None, :, None].astype(float)
 ww = np.arange(SZ0, SZ1)[None, None, :] - ZC
 U, V, W = np.broadcast_arrays(uu.astype(float), vv, ww.astype(float))
+AU = np.abs(U)
 
 
-def sd_ell(c, r):
-    px, py, pz = (U - c[0]) / r[0], (V - c[1]) / r[1], (W - c[2]) / r[2]
+def sd_ell(c, r, u=None):
+    u = U if u is None else u
+    px, py, pz = (u - c[0]) / r[0], (V - c[1]) / r[1], (W - c[2]) / r[2]
     k0 = np.sqrt(px * px + py * py + pz * pz)
     k1 = np.sqrt((px / r[0]) ** 2 + (py / r[1]) ** 2 + (pz / r[2]) ** 2)
     return k0 * (k0 - 1) / np.maximum(k1, 1e-6)
@@ -284,63 +286,107 @@ def sd_rbox(c, b, rr):
     return out + np.minimum(np.maximum(qx, np.maximum(qy, qz)), 0) - rr
 
 
+def sd_cap(a, b, r, u=None):
+    """Capsule from a to b, radius tapering r[0] -> r[1]. u=AU mirrors it to both sides."""
+    u = U if u is None else u
+    pax, pay, paz = u - a[0], V - a[1], W - a[2]
+    bax, bay, baz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    h = np.clip((pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz), 0, 1)
+    d = np.sqrt((pax - bax * h) ** 2 + (pay - bay * h) ** 2 + (paz - baz * h) ** 2)
+    return d - (r[0] + (r[1] - r[0]) * h)
+
+
 def smin(a, b, k):
     h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
     return b * (1 - h) + a * h - k * h * (1 - h)
 
 
-cran = sd_ell((0, 46, -4), (31, 28, 31))
-face = sd_rbox((0, 21, 6), (21, 13, 19), 6)
-cheeks = np.minimum(sd_ell((25, 30, 10), (7, 6, 16)), sd_ell((-25, 30, 10), (7, 6, 16)))
-brow = sd_ell((0, 40, 20), (29, 5, 9))
-jaw = sd_rbox((0, 6, 7), (20, 4, 18), 4)
-chin = sd_ell((0, 4, 23), (14, 6, 8))
-rami = np.minimum(sd_rbox((24, 14, -6), (3, 9, 6), 2), sd_rbox((-24, 14, -6), (3, 9, 6), 2))
-sdf = smin(cran, face, 8)
-sdf = smin(sdf, cheeks, 3)
-sdf = smin(sdf, brow, 3)
-sdf = smin(sdf, jaw, 4)
+def smax(a, b, k):
+    return -smin(-a, -b, k)
+
+
+# A low, long cranium, heavy angry brows, sharp cheekbones, sunken cheeks and temples,
+# a dropped jaw and swept-back horns. The face points +w (south).
+cran = sd_ell((0, 44, -6), (27, 24, 31))
+forehead = sd_rbox((0, 39, 15), (21, 7, 9), 4)
+face = sd_rbox((0, 23, 12), (17, 10, 14), 4)
+cheek = sd_ell((21, 28, 15), (6, 5, 11), AU)
+brow = sd_cap((4, 36.5, 29.5), (23, 42.5, 25.5), (3.2, 2.6), AU)  # inner ends low: a scowl
+jaw = sd_rbox((0, 5, 10), (16, 4, 16), 3)
+chin = sd_ell((0, 4, 26), (9, 5, 5))
+rami = sd_cap((20, 5, -2), (22, 22, -6), (4.0, 3.5), AU)
+sdf = smin(cran, forehead, 6)
+sdf = smin(sdf, face, 6)
+sdf = smin(sdf, cheek, 3)
+sdf = smin(sdf, brow, 2)
+sdf = smin(sdf, jaw, 3)
 sdf = smin(sdf, chin, 3)
 sdf = smin(sdf, rami, 3)
+sdf = smax(sdf, -sd_ell((28, 37, 6), (5, 8, 9), AU), 3)  # sunken temples
+sdf = smax(sdf, -sd_ell((20, 17, 22), (5, 4, 7), AU), 2)  # hollow cheeks under the cheekbones
+HORN_PTS = [((24, 52, -4), 6.0), ((36, 60, -12), 4.8), ((44, 70, -24), 3.6), ((45, 80, -36), 2.6), ((41, 87, -45), 1.2)]
+horn = np.full(U.shape, 99.0)
+for (a, ra), (b, rb) in zip(HORN_PTS, HORN_PTS[1:]):
+    horn = np.minimum(horn, sd_cap(a, b, (ra, rb), AU))
+HORN = (horn < 0) & (sdf > -1)
 SOLID = sdf < 0
 HOLLOW = sdf < -3.0
 
 # floors (rel to S0): F1 walk level 13, F2 walk 27, F3 walk 44
 F1, F2, F3 = 13, 27, 44
-# openings
-EYE_U = 15
-eyes = np.zeros(U.shape, bool)
-sockets = np.zeros(U.shape, bool)
-for su in (-EYE_U, EYE_U):
-    eyes |= ((np.abs(U - su) / 7.0) ** 4 + (np.abs(V - 32.5) / 6.0) ** 4 <= 1) & (V >= F2) & (W > 2)
-    sockets |= ((U - su) ** 2 / 10.5**2 + (V - 32) ** 2 / 8.5**2 <= 1) & (W > 8) & (sdf > -2.5)
-nose = (V >= F2) & (V <= 36) & (np.abs(U) <= 1 + (36 - V) * 0.38) & (W > 10)
-mouth = (np.abs(U) <= 12.5) & (V >= F1) & (V <= 23) & (W > -2)
-lips = (np.abs(U) <= 17.5) & (V >= 15) & (V <= 21) & (W > 14)
-OPEN = eyes | nose | mouth | lips | (sockets & ~eyes & (V > F2 - 1))
+
+
+def in_quad(u, v, pts):
+    inside = np.ones(np.broadcast(u, v).shape, bool)
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        inside &= (x2 - x1) * (v - y1) - (y2 - y1) * (u - x1) >= 0
+    return inside
+
+
+# eyes: slanted sockets, low at the nose and high at the outside (counterclockwise points)
+EYE = [(8.0, 27.0), (24.0, 27.0), (25.0, 40.0), (7.0, 35.0)]
+EYE_BIG = [(6.5, 25.5), (25.8, 25.5), (26.8, 41.8), (5.6, 36.6)]
+eyes = in_quad(AU, V, EYE) & (V >= F2) & (W > 4)
+sockets = in_quad(AU, V, EYE_BIG) & (W > 12) & ~eyes  # dark rim only, not cut
+nose = (V >= 25) & (V <= 33) & (AU <= (33 - V) * 0.45 + 0.5) & (W > 12) & ~((AU < 0.6) & (V < 28))
+mouth = (AU <= 13.5) & (V >= F1) & (V <= 22) & (W > -2)
+OPEN = eyes | nose | mouth
 SOLID &= ~OPEN
-HOLLOW |= OPEN & (sdf < 0)
+HOLLOW |= (eyes | nose | mouth) & (sdf < 0)
 
-# stairwell (spiral staircase) at the back centre
-STW = -9  # w of the stair axis
-STR = 6.2
-rst = np.hypot(U, W - STW)
-ust, wst = U, W - STW
+# square stairwell around a pillar at the back centre
+STW = -9
+WELL = np.maximum(AU, np.abs(W - STW)) <= 5
 
+
+def cheb(du, dw):
+    return max(abs(du), abs(dw))
+
+
+# materials: weathered bone, grime under every overhang, dark stone around the holes
 skull_noise = fbm((SX1 - SX0, SZ1 - SZ0), 7, 3, 51)
-calc_mask = (skull_noise[:, None, :] > 0.62)
-skull_mat = np.where(calc_mask, B["calcite"], BONE).astype(np.uint16)
+skull_mat = np.where(skull_noise[:, None, :] > 0.6, B["calcite"], BONE).astype(np.uint16)
 crack = (fbm((SX1 - SX0, SZ1 - SZ0), 4, 2, 52)[:, None, :] > 0.8) & (V % 7 == 3)
 skull_mat = np.where(crack, B["tuff"], skull_mat)
+gy_ = np.gradient(sdf, axis=1)
+skull_mat = np.where(gy_ < -0.45, np.where(skull_noise[:, None, :] > 0.5, B["tuff"], P("smooth_basalt")), skull_mat)
+near_holes = np.zeros(U.shape, bool)
+holes = eyes | nose | sockets
+for d in range(1, 3):
+    for ax in (0, 1):
+        near_holes |= np.roll(holes, d, axis=ax) | np.roll(holes, -d, axis=ax)
+skull_mat = np.where(near_holes & (V > F2 - 3), np.where(skull_noise[:, None, :] > 0.55, B["blackstone"], P("smooth_basalt")), skull_mat)
+hn = fbm((SX1 - SX0, SZ1 - SZ0), 3, 2, 53)[:, None, :]
+horn_mat = np.where((hn > 0.55) & ((V.astype(int) % 5) == 0), BASALT, B["blackstone"]).astype(np.uint16)
+horn_mat = np.where(horn < -2.0, B["polished_blackstone"], horn_mat)
 
 shell = SOLID & ~HOLLOW
-inner = SOLID & (sdf >= -3.0) & (sdf < -2.0)  # the interior face of the wall
+inner = SOLID & (sdf >= -3.0) & (sdf < -2.0)
 
 sub = G[SX0:SX1, gy(S0 + SV0):gy(S0 + SV1), SZ0:SZ1]
-# remove mountain rock inside the skull, then lay the shell
 sub[SOLID | HOLLOW] = AIR
 sub[shell] = skull_mat[shell]
-# interior wall lining: polished blackstone bricks, quartz pilasters, gold trim lines
+sub[HORN] = horn_mat[HORN]
 lining = inner & ~OPEN
 pil = lining & (((U.astype(int) % 6) == 0) | ((W.astype(int) % 6) == 0))
 sub[lining] = B["polished_blackstone_bricks"]
@@ -348,26 +394,28 @@ sub[pil] = QUARTZ_PILLAR
 trim = lining & np.isin(V.astype(int), [F1, F1 + 10, F2, F2 + 13, F3, F3 + 9])
 sub[trim] = B["gold_block"]
 
-# floors: solid below F1; slabs for F2 and F3
 fl1 = HOLLOW & (V < F1)
 sub[fl1] = B["polished_blackstone"]
 for fv in (F2, F3):
-    slab = HOLLOW & ((V == fv - 1) | (V == fv - 2)) & ~(rst <= STR + 0.4)
+    slab = HOLLOW & ((V == fv - 1) | (V == fv - 2)) & ~WELL
     sub[slab] = B["polished_blackstone_bricks"]
     under = slab & (V == fv - 2) & ((U.astype(int) % 5 == 0) | (W.astype(int) % 5 == 0))
     sub[under] = B["gilded_blackstone"]
+FROG = P("ochre_froglight", pillar_axis="y")
 
 
 def floor_pattern(fv):
-    top_mask = HOLLOW & (V == fv - 1) & ~(rst <= STR + 0.4) & ~OPEN
+    top_mask = HOLLOW & (V == fv - 1) & ~WELL & ~OPEN
     checker = ((U.astype(int) + W.astype(int)) % 2 == 0)
     sub[top_mask & checker] = B["polished_blackstone"]
     sub[top_mask & ~checker] = B["chiseled_polished_blackstone"]
-    # gold border one block in from the walls
     near_wall = top_mask & (sdf >= -5.0) & (sdf < -4.0)
     sub[near_wall] = B["gold_block"]
-    # gold ring around the stairwell
-    sub[top_mask & (rst > STR + 0.4) & (rst <= STR + 1.4)] = B["gold_block"]
+    ring = np.maximum(AU, np.abs(W - STW)) == 6
+    sub[top_mask & ring] = B["gold_block"]
+    # glowing inlays on a 6-block grid keep every floor lit
+    inlay = top_mask & (U.astype(int) % 6 == 3) & (W.astype(int) % 6 == 3) & (sdf < -5.0)
+    sub[inlay] = FROG
 
 
 for fv in (F1, F2, F3):
@@ -375,7 +423,6 @@ for fv in (F1, F2, F3):
 G[SX0:SX1, gy(S0 + SV0):gy(S0 + SV1), SZ0:SZ1] = sub
 
 
-# helpers in skull-local coordinates
 def sk(u, v, w):
     return (C + u, S0 + v, ZC + w)
 
@@ -404,84 +451,149 @@ def sdf_at(u, v, w):
     return 99.0
 
 
-# teeth along the mouth
 def front_w(u, v):
     for w in range(44, -10, -1):
-        if sdf_at(u, v, w) < 0:
+        if sdf_at(u, v, w) < 0 and not (sget(u, v, w) == AIR):
             return w
     return None
 
 
-for u in range(-18, 19):
+# teeth: long fangs at the sides, a jagged row in between; the middle 15 blocks stay clear for dragons
+for u in range(-16, 17):
     au = abs(u)
-    if au < 8:
-        continue
-    fw = front_w(u, 24) or front_w(u, 25)
+    fw = front_w(u, 23)
     if fw is None:
         continue
-    if au in (10, 11):  # upper fangs
-        for v in range(19, 24):
-            for w in (fw - 1, fw - 2):
-                sput(u, v, w, BONE)
-    elif au % 3 == 0:
-        for w in (fw - 1, fw - 2):
-            sput(u, 23, w, B["calcite"])
-    fwl = front_w(u, 12) or fw
-    if au in (13, 14):  # lower fangs
-        for v in (13, 14, 15):
-            sput(u, v, fwl - 1, BONE)
-    elif au % 3 == 1:
-        sput(u, 13, fwl - 1, B["calcite"])
+    if au in (8, 9):
+        length = 7  # upper fangs
+    elif au >= 10:
+        length = 3 + (au % 2) * 2
+    else:
+        length = 1 + (au % 2)
+    for k in range(length):
+        v = 22 - k
+        width = 2 if k < length - 2 else 1
+        for dw in range(width):
+            sput(u, v, fw - 1 - dw, BONE if k < length - 1 else B["calcite"])
+    if au >= 10:
+        fwl = front_w(u, 11)
+        if fwl is None:
+            continue
+        lo = 4 if au in (11, 12) else 2
+        for k in range(lo):
+            sput(u, F1 + k, fwl, BONE if k < lo - 1 else B["calcite"])
 
-# ----------------------------------------------------------------- spiral staircase
+# ----------------------------------------------------------------- square staircase
 log("staircase")
-STEPS_PER_TURN = 16
-n_steps = F3 - F1  # 31 rises: from F1 walk level to F3 floor
-for t in range(1, n_steps + 1):
-    a0 = 2 * math.pi * (t - 1) / STEPS_PER_TURN
-    a1 = 2 * math.pi * t / STEPS_PER_TURN
-    v_top = F1 - 1 + t  # the step block; you stand at v_top + 1
-    amid = (a0 + a1) / 2
-    tx, tz = -math.sin(amid), math.cos(amid)  # direction of travel (counterclockwise in u, w)
-    d = ("E" if tx > 0 else "W") if abs(tx) >= abs(tz) else ("S" if tz > 0 else "N")
-    for du in range(-7, 8):
-        for dw in range(-7, 8):
-            r = math.hypot(du, dw)
-            if r < 1.6 or r > STR:
-                continue
-            aa = (math.atan2(dw, du) - a0) % (2 * math.pi)
-            if aa >= (a1 - a0):
-                continue
-            sput(du, v_top, STW + dw, stairs("polished_blackstone_brick_stairs", d))
-            sput(du, v_top - 1, STW + dw, B["polished_blackstone_bricks"])
-            if r > STR - 1.0:
-                sput(du, v_top - 1, STW + dw, B["gold_block"])
-# central column from F1 floor to the top of F3
+CORNERS = [(4, 4), (4, -4), (-4, -4), (-4, 4)]
+
+
+def side_cells(k):
+    """Cells of side k (between corner k and k+1): list of (along index 0..4, [(du, dw) x3]), travel dir."""
+    (u0, w0), (u1, w1) = CORNERS[k], CORNERS[(k + 1) % 4]
+    du, dw = int(np.sign(u1 - u0)), int(np.sign(w1 - w0))
+    d = "E" if du > 0 else "W" if du < 0 else ("S" if dw > 0 else "N")
+    out = []
+    for j in range(5):
+        a = -2 + j  # along coordinate from -2..2 in travel order
+        if du:
+            cu = a * du
+            cells_ = [(cu, int(np.sign(w0)) * p) for p in (3, 4, 5)]
+        else:
+            cw = a * dw
+            cells_ = [(int(np.sign(u0)) * p, cw) for p in (3, 4, 5)]
+        out.append(cells_)
+    return out, d
+
+
+def landing_cells(k):
+    su, sw = int(np.sign(CORNERS[k][0])), int(np.sign(CORNERS[k][1]))
+    return [(su * a, sw * b) for a in (3, 4, 5) for b in (3, 4, 5)]
+
+
+def outer_rail(cells_):
+    """Railing cells one block outside the stair band."""
+    res = set()
+    for (du, dw) in cells_:
+        for (eu, ew) in ((du + 1, dw), (du - 1, dw), (du, dw + 1), (du, dw - 1), (du + 1, dw + 1), (du - 1, dw - 1), (du + 1, dw - 1), (du - 1, dw + 1)):
+            if cheb(eu, ew) == 6:
+                res.add((eu, ew))
+    return res
+
+
+walked = []  # (cells, walk level) for railings
+exits = {}  # floor walk level -> corner index where the stairs arrive
+h = F1
+k = 0
+for target in (F2, F3):
+    while h < target:
+        side, d = side_cells(k % 4)
+        steps = min(5, target - h)
+        for j, cells_ in enumerate(side):
+            if j < steps:
+                v = h + j
+                for (du, dw) in cells_:
+                    sput(du, v, STW + dw, stairs("polished_blackstone_brick_stairs", d))
+                    edge = abs(du) == 5 or abs(dw) == 5
+                    sput(du, v - 1, STW + dw, B["gold_block"] if edge else B["polished_blackstone_bricks"])
+                walked.append((cells_, v + 1))
+            else:
+                v = h + steps - 1
+                for (du, dw) in cells_:
+                    sput(du, v, STW + dw, B["polished_blackstone_bricks"])
+                walked.append((cells_, v + 1))
+        h += steps
+        k += 1
+        lc = landing_cells(k % 4)
+        cu, cw = CORNERS[k % 4]
+        for (du, dw) in lc:
+            sput(du, h - 1, STW + dw, FROG if (du, dw) == (cu, cw) else B["polished_blackstone"])
+        walked.append((lc, h))
+    exits[target] = k % 4
+# pillar from the F1 floor to the ceiling
 top_v = F3
-while is_hollow(0, top_v, STW):
+while is_hollow(0, top_v, STW + 3) or is_hollow(0, top_v, STW):
     top_v += 1
-for v in range(F1 - 1, top_v):
-    for du in (-1, 0, 1):
-        for dw in (-1, 0, 1):
-            b = B["gold_block"] if (v - F1) % 8 == 0 else (QUARTZ_PILLAR if du == 0 and dw == 0 else CHISELED_QUARTZ)
-            if abs(du) + abs(dw) == 2:
+    if top_v > SV1 - 2:
+        break
+for v in range(F1 - 1, top_v + 1):
+    for du in range(-2, 3):
+        for dw in range(-2, 3):
+            if not is_hollow(du, v, STW + dw) and v > F3 + 2:
                 continue
+            band = (v - F1) % 6 == 0
+            if abs(du) == 2 and abs(dw) == 2:
+                b = CHISELED_QUARTZ
+            elif band:
+                b = B["gold_block"]
+            elif (du == 0 or dw == 0) and (abs(du) == 2 or abs(dw) == 2) and (v - F1) % 6 == 3:
+                b = B["gilded_blackstone"]
+            else:
+                b = QUARTZ_PILLAR
             sput(du, v, STW + dw, b)
-# balustrade around the stairwell openings on F2 and F3 (leave the step that meets the floor open)
+# railings beside the flights and landings between floors
+for cells_, wv in walked:
+    if wv in (F1, F2, F3):
+        continue
+    for (eu, ew) in outer_rail(cells_):
+        if sget(eu, wv, STW + ew) == AIR:
+            sput(eu, wv, STW + ew, B["dark_oak_fence"])
+# balustrade around the stair hole on F2 and F3, open at the corner where the stairs arrive
 for fv in (F2, F3):
-    t_join = fv - F1  # this step lands on the floor
-    a_join = 2 * math.pi * (t_join - 0.5) / STEPS_PER_TURN
-    for du in range(-8, 9):
-        for dw in range(-8, 9):
-            r = math.hypot(du, dw)
-            if not (STR + 0.4 < r <= STR + 1.4):
+    cu, cw = CORNERS[exits[fv]]
+    su, sw = int(np.sign(cu)), int(np.sign(cw))
+    for du in range(-6, 7):
+        for dw in range(-6, 7):
+            if cheb(du, dw) != 6:
                 continue
-            a = math.atan2(dw, du)
-            gap = abs((a - a_join + math.pi) % (2 * math.pi) - math.pi)
-            if gap < 0.55:
-                continue
+            if du * su >= 3 and dw * sw >= 3:
+                continue  # the way out onto the floor
             if is_hollow(du, fv, STW + dw) and sget(du, fv, STW + dw) == AIR:
                 sput(du, fv, STW + dw, B["dark_oak_fence"])
+    # lanterns on the balustrade corners
+    for (du, dw) in ((6, 6), (6, -6), (-6, -6), (-6, 6)):
+        if sget(du, fv, STW + dw) == B["dark_oak_fence"]:
+            sput(du, fv + 1, STW + dw, LANTERN)
 
 
 # ----------------------------------------------------------------- interior furnishing
@@ -498,19 +610,40 @@ def ceiling(u, v, w):
     return v
 
 
-def chandelier(u, w, v_floor):
+CHANDELIERS = []
+
+
+def chandelier(u, w, v_floor, grand=False, drop=4):
+    """Gold chandelier hanging from the ceiling. grand=True: a wider two-ring one."""
     vc = ceiling(u, v_floor, w)
-    if vc - v_floor < 7:
-        return
-    hub = vc - 4
+    if vc - v_floor < (9 if grand else 7):
+        return False
+    if any(abs(u - cu) + abs(w - cw) < 6 and cv == v_floor for cu, cw, cv in CHANDELIERS):
+        return False
+    hub = vc - drop
     for v in range(hub + 1, vc):
         sput(u, v, w, CHAIN)
     sput(u, hub, w, B["gold_block"])
-    for du, dw in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+    sput(u, hub - 1, w, LANTERN_HANG)
+    arms = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    for du, dw in arms:
         sput(u + du, hub, w + dw, B["gilded_blackstone"])
         sput(u + du * 2, hub, w + dw * 2, B["gold_block"])
         sput(u + du * 2, hub - 1, w + dw * 2, LANTERN_HANG)
-    sput(u, hub - 1, w, LANTERN_HANG)
+    if grand:
+        for du, dw in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            sput(u + du, hub, w + dw, B["gold_block"])
+            sput(u + du * 2, hub + 1, w + dw * 2, B["gold_block"])
+            sput(u + du * 2, hub, w + dw * 2, LANTERN_HANG)
+        for du, dw in arms:
+            sput(u + du * 3, hub + 1, w + dw * 3, B["gilded_blackstone"])
+            sput(u + du * 4, hub + 1, w + dw * 4, B["gold_block"])
+            sput(u + du * 4, hub, w + dw * 4, LANTERN_HANG)
+        for v in range(hub + 2, vc):
+            for du, dw in ((2, 2), (-2, 2), (2, -2), (-2, -2)):
+                sput(u + du, v, w + dw, CHAIN)
+    CHANDELIERS.append((u, w, v_floor))
+    return True
 
 
 def column(u, w, v_floor):
@@ -524,35 +657,12 @@ def column(u, w, v_floor):
             sput(u + du, v_floor, w + dw, LANTERN)
 
 
-# F1: the mouth hall and dragon landing
-for w in range(-2, 40):
-    for u in range(-2, 3):
-        if walk_air(u, F1, w) and sget(u, F1 - 1, w) not in (AIR, VOID):
-            sput(u, F1, w, B["red_carpet"])
-for (u, w) in ((-14, 2), (14, 2), (-14, 14), (14, 14)):
-    if walk_air(u, F1, w):
-        column(u, w, F1)
-for (u, w) in ((0, 6), (0, 18)):
-    chandelier(u, w, F1)
-# dragon nest corner: hay and gold
-for u in range(14, 21):
-    for w in range(-8, -1):
-        if walk_air(u, F1, w):
-            sput(u, F1, w, HAY)
-            if (u + w) % 3 == 0 and walk_air(u, F1 + 1, w):
-                sput(u, F1 + 1, w, B["raw_gold_block"])
-# F2: library between the eyes
-for w in range(-14, 6):
-    for u in (-20, -19, 19, 20):
-        for v in (F2, F2 + 1, F2 + 2):
-            if walk_air(u, v, w) and not walk_air(u + (1 if u > 0 else -1), v, w):
-                sput(u, v, w, B["bookshelf"])
 def wall_ring(fv, block, height, w_max, every_lantern=4):
     """Line the inner wall of a floor with `block`, `height` high, behind w_max (keeps the face open)."""
     k = 0
-    for w in range(-44, w_max):
-        for u in range(-42, 43):
-            if not walk_air(u, fv, w) or math.hypot(u, w - STW) < STR + 3:
+    for w in range(-46, w_max):
+        for u in range(-44, 45):
+            if not walk_air(u, fv, w) or cheb(u, w - STW) <= 8:
                 continue
             if all(is_hollow(u + du, fv, w + dw) for du, dw in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 continue
@@ -567,11 +677,35 @@ def wall_ring(fv, block, height, w_max, every_lantern=4):
 def rug(fv, u0, u1, w0, w1):
     for u in range(u0, u1 + 1):
         for w in range(w0, w1 + 1):
-            if walk_air(u, fv, w) and math.hypot(u, w - STW) > STR + 1.5:
+            if walk_air(u, fv, w) and cheb(u, w - STW) > 6:
                 edge = u in (u0, u1) or w in (w0, w1)
                 sput(u, fv, w, B["red_carpet"] if edge else B["black_carpet"])
 
 
+def lane_clear(fv, u, w):
+    """Keep chandeliers out of the dragons' flight paths: the mouth on F1 and the eye bays on F2."""
+    if fv == F1:
+        return abs(u) <= 11 and w > -6
+    if fv == F2:
+        return 2 <= abs(u) <= 27 and w > -2
+    return False
+
+
+# F1: the mouth hall and dragon landing
+for w in range(-2, 40):
+    for u in range(-2, 3):
+        if walk_air(u, F1, w) and sget(u, F1 - 1, w) not in (AIR, VOID):
+            sput(u, F1, w, B["red_carpet"])
+for (u, w) in ((-14, 2), (14, 2), (-14, 14), (14, 14)):
+    if walk_air(u, F1, w):
+        column(u, w, F1)
+for u in range(14, 21):  # dragon nest corner: hay and gold
+    for w in range(-8, -1):
+        if walk_air(u, F1, w):
+            sput(u, F1, w, HAY)
+            if (u + w) % 3 == 0 and walk_air(u, F1 + 1, w):
+                sput(u, F1 + 1, w, B["raw_gold_block"])
+wall_ring(F1, B["gilded_blackstone"], 1, 2, every_lantern=3)
 # F2: library around the walls, a reading room in the middle, the eye bays left clear for dragons
 wall_ring(F2, B["bookshelf"], 3, 12)
 if walk_air(0, F2, 7):
@@ -580,36 +714,19 @@ for (u, w) in ((-11, -1), (11, -1), (-11, 15), (11, 15)):
     if walk_air(u, F2, w):
         column(u, w, F2)
 rug(F2, -9, 9, 1, 13)
-# F1 and F3 get gilded wall panels too
-wall_ring(F1, B["gilded_blackstone"], 1, 2, every_lantern=3)
-wall_ring(F3, B["bookshelf"], 2, 40, every_lantern=3)
-for (u, w) in ((-EYE_U, 8), (EYE_U, 8), (0, 0)):
-    chandelier(u, w, F2)
-for su in (-EYE_U, EYE_U):  # soul lanterns flank each eye bay
-    for du in (-8, 8):
-        for w in range(30, 0, -1):
-            if walk_air(su + du, F2, w):
-                sput(su + du, F2, w, SOUL_LANTERN)
-                break
 # F3: the treasure vault and throne
-for w in range(-10, 16):
-    for u in range(-22, 23):
-        if not walk_air(u, F3, w):
-            continue
-        r = math.hypot(u, w - STW)
-        if r <= STR + 1.5:
-            continue
-        if math.hypot(u, w - 3) < 5:
+wall_ring(F3, B["bookshelf"], 2, 40, every_lantern=3)
+for w in range(-2, 9):
+    for u in range(-5, 6):
+        if walk_air(u, F3, w) and cheb(u, w - STW) > 7 and math.hypot(u, w - 3) < 5:
             sput(u, F3, w, B["red_carpet"])
-gold_spots = [(-14, -4), (13, -6), (-10, 10), (11, 9)]
-for (gu, gw) in gold_spots:
+for (gu, gw) in [(-14, -4), (13, -6), (-10, 10), (11, 9)]:
     for du in range(-3, 4):
         for dw in range(-3, 4):
-            h = 3 - int(math.hypot(du, dw) + 0.5)
-            for v in range(F3, F3 + max(0, h)):
+            hh = 3 - int(math.hypot(du, dw) + 0.5)
+            for v in range(F3, F3 + max(0, hh)):
                 if walk_air(gu + du, v, gw + dw):
                     sput(gu + du, v, gw + dw, B["gold_block"] if (du + dw) % 2 else B["raw_gold_block"])
-# throne at the front, facing back toward the stairs
 tw = 14
 while walk_air(0, F3, tw + 1):
     tw += 1
@@ -626,150 +743,100 @@ sput(0, F3 + 5, tw, B["gold_block"])
 for (u, w) in ((-12, 2), (12, 2), (0, -1)):
     if walk_air(u, F3, w):
         sput(u, F3, w, chest("north" if w > 0 else "south"))
-chandelier(0, 4, F3)
-chandelier(-12, -6, F3)
-chandelier(12, -6, F3)
+# chandeliers: grand ones in the middle of each hall, then a grid of smaller ones
+chandelier(0, 10, F1, grand=True, drop=5) if not lane_clear(F1, 0, 10) else None
+for (fv, pts) in ((F1, [(-18, 8), (18, 8), (-18, -12), (18, -20), (0, -24)]),
+                  (F2, [(0, 7), (0, -24), (-16, -18), (16, -18)]),
+                  (F3, [(0, 4), (-14, -18), (14, -18), (0, -26)])):
+    for (u, w) in pts:
+        if not lane_clear(fv, u, w):
+            chandelier(u, w, fv, grand=True, drop=5)
+for fv in (F1, F2, F3):
+    for u in range(-30, 31, 10):
+        for w in range(-40, 36, 10):
+            if walk_air(u, fv, w) and cheb(u, w - STW) > 9 and not lane_clear(fv, u, w):
+                chandelier(u, w, fv)
 
 # ----------------------------------------------------------------- mine-cart track
+# Five long straight legs around the mountain (east, north, west, south, then east into the skull).
+# Straights cut through the mountain as tunnels and come out on ledges near the corners.
 log("track")
 START = (C + 2, C + 100)
 F1_REL = S0 + F1  # rail rel height on the F1 floor
 END_Z = ZC + 4
 END_X = C - 12
 S_orig = S.copy()
-
-# contour radius table: for each direction, how far out the mountain is at least h tall
-ANGS = np.radians(np.arange(0, 360, 1.0))
-RS = np.arange(0, 140, 0.5)
-ray_h = np.zeros((len(ANGS), len(RS)))
-for ai, a in enumerate(ANGS):
-    px = np.clip(np.round(C + RS * math.cos(a)).astype(int), 0, N - 1)
-    pz = np.clip(np.round(C + RS * math.sin(a)).astype(int), 0, N - 1)
-    ray_h[ai] = np.minimum.accumulate(np.where(ZONE_CORE[px, pz] | (RS < 30), Sf[px, pz], 0))
+X1, X3 = C + 46, C - 46
 
 
-def contour_r(theta, h):
-    ai = int(round(math.degrees(theta))) % 360
-    below = np.nonzero(ray_h[ai] < h)[0]
-    return RS[below[0]] if len(below) else RS[-1]
+def leg(cells, x, z, d, n):
+    dx, dz = DIRS[d]
+    for _ in range(n):
+        cells.append((x, z, d, 0.0))
+        x += dx
+        z += dz
+    return x, z
 
 
-# The curve: start at the camp (south, theta = +90deg), spiral counterclockwise on the map
-# (theta decreasing: east, north, west, south, east, north, west) and finish on the west side
-# just north of END_Z, then go south and turn east into the skull.
-TH0 = math.radians(90)
-x_end_guess = C - 44
-TH1 = math.atan2(END_Z - 8 - C, x_end_guess - C) - 2 * math.pi * 2  # about -215deg - 360deg
-SWEEP = TH0 - TH1
-PLAN_TOP = F1_REL
+def build_cells(rate):
+    cells = []
+    x, z = leg(cells, START[0], START[1], "E", X1 - START[0])
+    # north until the track comes out of the far side of the mountain
+    zz = z
+    while zz > C - 95:
+        h_here = 1 + rate * (len(cells) + (z - zz))
+        if zz < C - 40 and S_orig[x, zz] < h_here - 1:
+            break
+        zz -= 1
+    x, z = leg(cells, x, z, "N", z - zz)
+    x, z = leg(cells, x, z, "W", x - X3)
+    x, z = leg(cells, x, z, "S", END_Z - z)
+    x, z = leg(cells, x, z, "E", END_X - x + 1)
+    return cells
 
 
-def plan_h(frac):
-    return 1 + (PLAN_TOP - 1) * min(1.0, max(0.0, (frac - 0.02) / 0.9))
-
-
-def offset(theta, frac):
-    if frac > 0.93:
-        return -8.0
-    if frac < 0.03:
-        return 3.0
-    return -3.0 - 5.0 * math.sin(4.5 * theta)
-
-
-pts = []
-M = 6000
-for k in range(M + 1):
-    frac = k / M
-    th = TH0 - SWEEP * frac
-    h = plan_h(frac)
-    r = contour_r(th, h) + offset(th, frac)
-    pts.append((C + r * math.cos(th), C + r * math.sin(th), frac))
-
-# turn the smooth curve into a 4-connected rail path with long straight runs
-JOG = 3
-
-
-def axis_dir(dx, dz):
-    if abs(dx) >= abs(dz):
-        return "E" if dx > 0 else "W"
-    return "S" if dz > 0 else "N"
-
-
-cells = []  # (x, z, out_dir, frac)
-x, z = START
-d = "E"
-k = 0
-while k < len(pts) - 1:
-    tx, tz, frac = pts[k]
-    nx_, nz_, _ = pts[min(len(pts) - 1, k + 30)]
-    want = axis_dir(nx_ - tx, nz_ - tz)
-    if want != d and want != OPP[d]:
-        d = want
-    ddx, ddz = DIRS[d]
-    along = (tx - x) * ddx + (tz - z) * ddz
-    perp_x, perp_z = (tx - x) * (1 - abs(ddx)), (tz - z) * (1 - abs(ddz))
-    perp = perp_x + perp_z
-    if abs(perp) >= JOG:
-        pd = axis_dir(perp_x, perp_z)
-        for _ in range(int(abs(perp))):
-            cells.append((x, z, pd, frac))
-            px_, pz_ = DIRS[pd]
-            x += px_
-            z += pz_
-        continue
-    if along >= 1:
-        cells.append((x, z, d, frac))
-        x += ddx
-        z += ddz
-        continue
-    k += 1
-# finish: south to END_Z, then east into the skull
-while z < END_Z:
-    cells.append((x, z, "S", 1.0))
-    z += 1
-while x <= END_X:
-    cells.append((x, z, "E", 1.0))
-    x += 1
-# drop accidental repeats (a cell visited twice)
-seen = {}
-for i, c in enumerate(cells):
-    if (c[0], c[1]) in seen:
-        raise RuntimeError(f"track crosses itself at {c[:2]}")
-    seen[(c[0], c[1])] = i
+rate = 0.35
+for _ in range(5):
+    cells = build_cells(rate)
+    rate = (F1_REL - 1) / (len(cells) - 40)
 n = len(cells)
 out_dir = [c[2] for c in cells]
 in_dir = [out_dir[0]] + out_dir[:-1]
 corner = [in_dir[i] != out_dir[i] for i in range(n)]
-final_leg_start = n - (END_X - cells[-1][0] + 1) - sum(1 for c in cells if c[3] == 1.0 and c[2] == "E")
-last_curve = max(i for i in range(n) if cells[i][3] < 1.0)
 allowed = [False] * n
-for i in range(14, last_curve + 6):
-    if i + 2 >= n:
-        break
-    if any(corner[j] for j in range(max(0, i - 2), min(n, i + 3))):
+for i in range(8, n - 14):
+    if any(corner[j] for j in range(max(0, i - 3), min(n, i + 4))):
         continue
     allowed[i] = True
+# climb in runs of up to 4 rails, spread evenly over the allowed cells
 asc = [0] * n
-y = 1
-i = 0
-while i < n:
-    tgt = plan_h(cells[i][3])
-    if allowed[i] and y < round(tgt) and y < F1_REL:
+need = F1_REL - 1
+idx = [i for i in range(n) if allowed[i]]
+assert len(idx) >= need, (len(idx), need)
+acc = 0.0
+placed = 0
+step = need / len(idx)
+run = 0
+for i in idx:
+    acc += step
+    if (acc >= 1 or run > 0) and placed < need and run < 4:
         asc[i] = 1
-        y += 1
-    i += 1
-if y < F1_REL:
-    # catch up on any remaining allowed cells, latest first
-    for i in range(n - 1, -1, -1):
-        if y >= F1_REL:
-            break
-        if allowed[i] and not asc[i]:
-            asc[i] = 1
-            y += 1
-assert y == F1_REL, f"track only reaches {y}, needs {F1_REL}"
+        placed += 1
+        acc -= 1
+        run += 1
+    else:
+        run = 0
+for i in reversed(idx):
+    if placed >= need:
+        break
+    if not asc[i]:
+        asc[i] = 1
+        placed += 1
+assert placed == need
 ys = [1]
 for i in range(n - 1):
     ys.append(ys[-1] + asc[i])
+assert ys[-1] == F1_REL, ys[-1]
 log(f"track: {n} cells, {sum(corner)} corners, rate {(F1_REL - 1) / n:.3f}, top rel {ys[-1]}")
 
 
@@ -788,7 +855,7 @@ def surf_at(x, z):
 
 track_cells = []
 power_cells = []
-flat_run = 0
+chain = 0
 info_cells = []
 # pass 1: cut passages, ledges and shelves for every cell
 for i, (x, z, d, frac) in enumerate(cells):
@@ -858,25 +925,17 @@ for i, (x, z, d, frac) in enumerate(cells):
                 dput(x + lx * L, yy_, z + lz * L, LOG["y"])
     if corner[i]:
         rb = P("rail", rail_direction=RAIL_CURVE[frozenset([OPP[in_dir[i]], out_dir[i]])])
-        flat_run = 0
-    elif 1 <= i <= 5 and not any(corner[1:7]):
-        # launch boosters right after the base station
-        rb = P("golden_rail", rail_direction=RAIL_STRAIGHT[d], rail_data_bit=True)
-        if i == 3:
-            power_cells.append(i)
-    elif asc[i]:
-        rb = P("golden_rail", rail_direction=RAIL_ASC[d], rail_data_bit=True)
-        if not asc[i - 1] or (i % 6 == 0):
-            power_cells.append(i)
-        flat_run = 0
+        chain = 0
+    elif i in (1, n - 2):
+        rb = P("rail", rail_direction=RAIL_STRAIGHT[d])
+        chain = 0
     else:
-        flat_run += 1
-        straight = RAIL_STRAIGHT[d]
-        if flat_run % 6 == 0 and 7 < i < n - 3 and not corner[i - 1] and not corner[i + 1]:
-            rb = P("golden_rail", rail_direction=straight, rail_data_bit=True)
-            power_cells.append(i)
-        else:
-            rb = P("rail", rail_direction=straight)
+        rdir = RAIL_ASC[d] if asc[i] else RAIL_STRAIGHT[d]
+        rb = P("golden_rail", rail_direction=rdir, rail_data_bit=True)
+        if 1 < i < n - 2:
+            if chain % 5 == 0:
+                power_cells.append(i)
+            chain += 1
     put(x, y, z, rb)
     for dy in (1, 2):
         put(x, y + dy, z, AIR)
@@ -889,7 +948,7 @@ for i, (x, z, d, frac) in enumerate(cells):
             axis = "x" if lx != 0 else "z"
             for L in (-1, 0, 1):
                 dput(x + lx * L, y + 3, z + lz * L, LOG[axis])
-            if kind == "tunnel" and i % 12 == 0:
+            if kind == "tunnel" and i % 8 == 0:
                 dput(x - lx * outer, y + 2, z - lz * outer, LANTERN_HANG)
         elif kind == "ledge":
             dput(x + lx * outer, y, z + lz * outer, B["spruce_fence"])
@@ -1053,13 +1112,13 @@ for (a_deg, rr, ln) in ((200, 122, 26), (330, 118, 20)):
     a = math.radians(a_deg)
     ribcage(C + rr * math.cos(a), C + rr * math.sin(a), a + 1.2, ln)
 
-# cobwebs in the eye sockets and on the skull's brow
-for su in (-EYE_U, EYE_U):
-    for _ in range(14):
-        u = su + int(rng.integers(-9, 10))
-        v = int(rng.integers(F2, F2 + 11))
+# cobwebs hanging under the cheekbones and brows (kept away from the eye and mouth openings)
+for s in (-1, 1):
+    for _ in range(18):
+        u = s * int(rng.integers(18, 31))
+        v = int(rng.integers(20, 27))
         w = front_w(u, v)
-        if w is not None and sget(u, v, w + 1) == AIR and sdf_at(u, v, w + 1) > 0:
+        if w is not None and sget(u, v, w + 1) == AIR and sdf_at(u, v, w + 1) > 0 and abs(u) > 16:
             sput(u, v, w + 1, B["web"])
 
 # road lantern posts and base camp
@@ -1081,6 +1140,95 @@ for (dx, dz) in ((-4, 4), (-4, 5), (-3, 5)):
 put(cx_ - 4, 2, cz_ + 4, LANTERN)
 for (dx, dz) in ((7, 4), (8, 4), (7, 5)):
     put(cx_ + dx, 1, cz_ + dz, HAY)
+
+# ----------------------------------------------------------------- lighting
+# Light every indoor spot a monster could spawn on (block light 0 with no sky above):
+# simulate block light, then set glowing blocks into the floor at the dark spots until none are left.
+log("lighting")
+LIGHT_OF = {"lantern": 15, "soul_lantern": 10, "glowstone": 15, "shroomlight": 15, "sea_lantern": 15,
+            "campfire": 15, "ochre_froglight": 15, "pearlescent_froglight": 15, "verdant_froglight": 15}
+SEE_THROUGH = ("air", "structure_void", "carpet", "fence", "rail", "lantern", "chain", "iron_bars", "glass", "leaves",
+               "web", "short_grass", "fern", "deadbush", "snow_layer", "button", "chest", "enchanting_table", "campfire",
+               "moss_carpet", "candle", "sapling", "flower")
+NO_SPAWN_ON = ("stairs", "slab", "leaves", "glass", "fence", "carpet", "rail", "chest", "enchanting_table", "lantern",
+               "bars", "chain", "campfire", "barrel", "hay_block", "froglight", "glowstone", "shroomlight", "redstone_block")
+
+
+def name_has(nm, parts):
+    return any(p in nm for p in parts)
+
+
+def light_tables():
+    names = [P.name(i) for i in range(len(P.entries))]
+    emit = np.array([LIGHT_OF.get(nm, 0) for nm in names], dtype=np.uint8)
+    clear = np.array([name_has(nm, SEE_THROUGH) for nm in names])
+    standable = np.array([not name_has(nm, SEE_THROUGH) and not name_has(nm, NO_SPAWN_ON) for nm in names])
+    empty = np.array([nm in ("air", "structure_void") for nm in names])
+    return names, emit, clear, standable, empty
+
+
+# only the skull and the track matter (the open country is outdoors)
+LX0, LX1 = C - 150, C + 151
+LZ0, LZ1 = C - 150, C + 151
+track_near = np.zeros((LX1 - LX0, H, LZ1 - LZ0), bool)
+for c in track_cells:
+    x, y, z = c["x"] - LX0, c["y"] + Y0, c["z"] - LZ0
+    track_near[max(0, x - 3):x + 4, max(0, y - 1):y + 4, max(0, z - 3):z + 4] = True
+skull_box = np.zeros_like(track_near)
+skull_box[SX0 - LX0:SX1 - LX0, gy(S0 + SV0):gy(S0 + SV1), SZ0 - LZ0:SZ1 - LZ0] = HOLLOW
+CARE = track_near | skull_box
+
+
+def simulate():
+    names, emit, clear, standable, empty = light_tables()
+    sub = G[LX0:LX1, :, LZ0:LZ1]
+    L = emit[sub].copy()
+    cl = clear[sub]
+    for _ in range(15):
+        nb = L.copy()
+        for ax in (0, 1, 2):
+            for d in (1, -1):
+                sh = np.roll(L, d, axis=ax)
+                if d == 1:
+                    sl = [slice(None)] * 3; sl[ax] = slice(0, 1); sh[tuple(sl)] = 0
+                else:
+                    sl = [slice(None)] * 3; sl[ax] = slice(-1, None); sh[tuple(sl)] = 0
+                nb = np.maximum(nb, np.where(sh > 0, sh - 1, 0).astype(np.uint8))
+        L = np.where(cl, nb, np.maximum(L, 0)).astype(np.uint8)
+        L = np.maximum(L, emit[sub])
+    # sky: anything below the first light-blocking block of its column has no sky
+    blocks_sky = ~cl
+    sky = np.cumsum(blocks_sky[:, ::-1, :], axis=1)[:, ::-1, :] == 0
+    em = empty[sub]
+    spot = np.zeros(sub.shape, bool)
+    spot[:, 1:-1, :] = em[:, 1:-1, :] & em[:, 2:, :] & standable[sub[:, :-2, :]]
+    dark = spot & (L == 0) & ~sky & CARE
+    return dark, L
+
+
+fixes = 0
+for rnd in range(8):
+    dark, _ = simulate()
+    pts = np.argwhere(dark)
+    log(f"lighting round {rnd}: {len(pts)} dark spots")
+    if len(pts) == 0:
+        break
+    placed_pts = []
+    for (x, y, z) in pts:
+        if any(abs(x - a) + abs(y - b) + abs(z - c) < 10 for a, b, c in placed_pts[-400:]):
+            continue
+        wx, wz = x + LX0, z + LZ0
+        if (wx, y - 1 - Y0 + 0, wz) in PROTECT or (wx, y - 1 - Y0, wz) in PROTECT:
+            # never touch a rail's own bed: light the wall beside it instead
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if P.name(int(G[wx + dx, y + 1, wz + dz])) not in ("air", "structure_void"):
+                    G[wx + dx, y + 1, wz + dz] = B["shroomlight"]
+                    break
+        else:
+            G[wx, y - 1, wz] = FROG
+        placed_pts.append((x, y, z))
+        fixes += 1
+log(f"lighting: {fixes} glowing blocks added")
 
 # ----------------------------------------------------------------- output
 out = sys.argv[1] if len(sys.argv) > 1 else "out"
@@ -1110,7 +1258,7 @@ np.save(os.path.join(out, "grid.npy"), G)
 json.dump({"palette": [[n, s] for n, s in P.entries]}, open(os.path.join(out, "palette.json"), "w"))
 json.dump({"cells": track_cells, "start": [START[0], 1, START[1]], "end": [cells[-1][0], F1_REL, cells[-1][1]]}, open(os.path.join(out, "track.json"), "w"))
 info = {
-    "S0": S0, "ZC": ZC, "F": [F1, F2, F3], "EYE_U": EYE_U, "STW": STW, "STR": STR, "C": C, "Y0": Y0,
+    "S0": S0, "ZC": ZC, "F": [F1, F2, F3], "STW": STW, "C": C, "Y0": Y0,
     "peaks": PEAKS, "track_len": n, "kinds": {k: sum(1 for c in track_cells if c["kind"] == k) for k in ("tunnel", "ledge", "skull")},
     "blocks": int(np.count_nonzero(G > AIR)), "palette_size": len(P.entries), "tiles": len(tiles),
     "max_rel": int(np.nonzero(G.any(axis=(0, 2)))[0].max()) - Y0,

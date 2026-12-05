@@ -1,7 +1,7 @@
 // Skull Mountain placer.
 //   /scriptevent skullmtn:place            centre on where you stand, road facing south
 //   /scriptevent skullmtn:place <rot>      rot = 0, 90, 180 or 270 (turns the road: 0 south, 90 west, 180 north, 270 east)
-//   /scriptevent skullmtn:place <x> <y> <z> [rot]   y = the ground level at the centre
+//   /scriptevent skullmtn:place <x> <y> <z> [rot]   y = the ground level at the centre; ~ works too
 // Places the build in 64x64x64 pieces, loading each area first, so it works far from players.
 import { StructureRotation, system, world } from "@minecraft/server";
 import { MANIFEST } from "./manifest.js";
@@ -65,22 +65,32 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id !== "skullmtn:place") return;
   const player = e.sourceEntity?.typeId === "minecraft:player" ? e.sourceEntity : undefined;
   if (busy) return say(player, "already placing, please wait");
-  const a = e.message.trim().split(/\s+/).filter(Boolean).map(Number);
-  let x, y, z, rot = 0, dim;
-  if (a.length >= 3) {
-    [x, y, z] = a;
-    rot = a[3] ?? 0;
-    dim = player?.dimension ?? world.getDimension("overworld");
+  // accepts: nothing, a rotation, or x y z [rotation]; x y z may use ~ (relative to you)
+  const words = e.message.trim().split(/\s+/).filter(Boolean);
+  const here = player ? player.location : undefined;
+  const coord = (w, i) => {
+    if (w.startsWith("~")) {
+      if (!here) return NaN;
+      const base = [Math.floor(here.x), Math.floor(here.y) - 1, Math.floor(here.z)][i];
+      return base + (w.length > 1 ? Number(w.slice(1)) : 0);
+    }
+    return Math.floor(Number(w));
+  };
+  let x, y, z, rot = 0, dim = player?.dimension ?? world.getDimension("overworld");
+  if (words.length >= 3) {
+    [x, y, z] = words.slice(0, 3).map(coord);
+    rot = words.length > 3 ? Number(words[3]) : 0;
   } else if (player) {
     x = Math.floor(player.location.x);
     y = Math.floor(player.location.y) - 1;
     z = Math.floor(player.location.z);
-    rot = a[0] ?? 0;
-    dim = player.dimension;
+    rot = words.length ? Number(words[0]) : 0;
   } else {
     return say(undefined, "give x y z when not run by a player");
   }
-  if (!(rot in ROT) || [x, y, z].some((v) => !Number.isFinite(v))) return say(player, "usage: /scriptevent skullmtn:place [x y z] [0|90|180|270]");
+  if (!(rot in ROT) || [x, y, z].some((v) => !Number.isFinite(v))) {
+    return say(player, `didn't understand "${e.message}". Try: /scriptevent skullmtn:place   or   /scriptevent skullmtn:place ~ ~ ~ 90   or   /scriptevent skullmtn:place 100 64 -200`);
+  }
   busy = true;
   place(player, dim, x, y, z, rot)
     .catch((err) => say(player, `failed: ${err}`))
