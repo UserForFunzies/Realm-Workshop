@@ -1,0 +1,205 @@
+// Workshop dev tools: only used on the sandbox server, never shipped to the Realm.
+// Console: scriptevent ws:<command> <args>. Results are logged as lines starting with "WS|".
+import { system, world } from "@minecraft/server";
+import { SAMPLES, START, TRACK } from "./testdata.js";
+
+const out = (...parts) => console.log(["WS", ...parts].join("|"));
+const ov = () => world.getDimension("overworld");
+
+const NOT_GROUND = /leaves|_log$|_wood$|stem$|vine|short_grass|tall_grass|fern|flower|tulip|orchid|allium|bluet|daisy|poppy|dandelion|cornflower|lily|rose|peony|lilac|sunflower|bush|sapling|snow_layer|mushroom|sugar_cane|bamboo|pumpkin|melon|cactus|azalea|dripleaf|petals|moss_carpet|web|torch|seagrass|kelp|leaf_litter|cocoa|propagule|roots$|firefly|wildflowers|cactus_flower|tea/;
+
+let areaSeq = 0;
+async function withArea(id, x0, z0, x1, z1, fn) {
+  const mgr = world.tickingAreaManager;
+  const name = `${id}_${areaSeq++}`;
+  const opts = { dimension: ov(), from: { x: x0, y: 64, z: z0 }, to: { x: x1, y: 64, z: z1 } };
+  let timer;
+  const timeout = new Promise((_, rej) => (timer = system.runTimeout(() => rej(new Error(`ticking area ${name} timed out`)), 1200)));
+  try {
+    await Promise.race([mgr.createTickingArea(name, opts), timeout]);
+  } finally {
+    system.clearRun(timer);
+  }
+  try {
+    return await fn();
+  } finally {
+    if (mgr.hasTickingArea(name)) mgr.removeTickingArea(name);
+    await system.waitTicks(2);
+  }
+}
+
+// Height scan: for every column, the topmost block and the natural ground under trees/plants.
+async function scan(x0, z0, x1, z1) {
+  const pal = new Map();
+  const idx = (id) => {
+    let i = pal.get(id);
+    if (i === undefined) {
+      i = pal.size;
+      pal.set(id, i);
+      out("PAL", i, id);
+    }
+    return i;
+  };
+  const T = 128;
+  const dim = ov();
+  for (let tz = z0; tz <= z1; tz += T) {
+    for (let tx = x0; tx <= x1; tx += T) {
+      const ex = Math.min(x1, tx + T - 1), ez = Math.min(z1, tz + T - 1);
+      await withArea("ws_scan", tx, tz, ex, ez, async () => {
+        await new Promise((res) => {
+          system.runJob(
+            (function* () {
+              for (let z = tz; z <= ez; z++) {
+                const row = [];
+                for (let x = tx; x <= ex; x++) {
+                  let top;
+                  try {
+                    top = dim.getTopmostBlock({ x, z });
+                  } catch {
+                    top = undefined;
+                  }
+                  if (!top) {
+                    row.push("-");
+                    continue;
+                  }
+                  let g = top, n = 0;
+                  while (NOT_GROUND.test(g.typeId) && n < 48) {
+                    const b = g.below();
+                    if (!b) break;
+                    g = b;
+                    n++;
+                  }
+                  row.push(`${top.y},${idx(top.typeId.replace("minecraft:", ""))},${g.y},${idx(g.typeId.replace("minecraft:", ""))}`);
+                }
+                out("ROW", z, tx, row.join(" "));
+                yield;
+              }
+              res();
+            })(),
+          );
+        });
+      });
+      out("TILE", tx, tz, "done");
+    }
+  }
+  out("SCAN", "done");
+}
+
+// Compare sampled blocks with what the generator expects.
+async function check() {
+  const dim = ov();
+  let ok = 0, bad = 0, unloaded = 0;
+  const wrong = new Map();
+  const T = 64;
+  const groups = new Map();
+  for (const s of SAMPLES) {
+    const k = `${Math.floor(s[0] / T)},${Math.floor(s[2] / T)}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  for (const [k, list] of groups) {
+    const [gx, gz] = k.split(",").map(Number);
+    await withArea("ws_check", gx * T, gz * T, gx * T + T - 1, gz * T + T - 1, async () => {
+      for (const [x, y, z, name] of list) {
+        const b = dim.getBlock({ x, y, z });
+        if (!b) {
+          unloaded++;
+          continue;
+        }
+        if (b.typeId === name) ok++;
+        else {
+          bad++;
+          const key = `${name} -> ${b.typeId}`;
+          wrong.set(key, (wrong.get(key) ?? 0) + 1);
+        }
+      }
+    });
+  }
+  out("CHECK", `ok=${ok}`, `bad=${bad}`, `unloaded=${unloaded}`);
+  for (const [k, v] of [...wrong].sort((a, b) => b[1] - a[1]).slice(0, 15)) out("MISMATCH", v, k);
+  out("CHECK", "done");
+}
+
+// Ride test: an empty minecart is launched from the base station and followed until it stops.
+async function cart(maxSeconds) {
+  const dim = ov();
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, , z] of TRACK) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+  }
+  await withArea("ws_cart", x0 - 2, z0 - 2, x1 + 2, z1 + 2, async () => {
+    const idx = new Map(TRACK.map((c, i) => [`${c[0]},${c[1]},${c[2]}`, i]));
+    const startRail = dim.getBlock({ x: START[0], y: START[1], z: START[2] });
+    out("CART", "start rail", startRail?.typeId, JSON.stringify(startRail?.permutation.getAllStates()));
+    const kart = dim.spawnEntity("minecraft:minecart", { x: START[0] + 0.5, y: START[1] + 0.1, z: START[2] + 0.5 });
+    await system.waitTicks(5);
+    // a rider: ridden carts lose speed much more slowly than empty ones, like with a player
+    const rider = dim.spawnEntity("minecraft:pig", { x: START[0] + 0.5, y: START[1] + 0.5, z: START[2] + 0.5 });
+    const ok = kart.getComponent("minecraft:rideable")?.addRider(rider);
+    out("CART", "rider", ok);
+    await system.waitTicks(10);
+    dim.getBlock({ x: START[0], y: START[1] - 1, z: START[2] })?.setType("minecraft:redstone_block");
+    let best = 0, lastBest = 0, still = 0;
+    for (let s = 0; s < maxSeconds * 2; s++) {
+      await system.waitTicks(10);
+      if (!kart.isValid) {
+        out("CART", "cart gone");
+        break;
+      }
+      const l = kart.location;
+      const fx = Math.floor(l.x), fy = Math.floor(l.y), fz = Math.floor(l.z);
+      let i;
+      for (const dy of [0, -1, 1]) {
+        i = idx.get(`${fx},${fy + dy},${fz}`);
+        if (i !== undefined) break;
+      }
+      if (i !== undefined && i > best) best = i;
+      if (s % 20 === 0 || s < 0) out("CART", `t=${s / 2}s`, `at ${fx} ${fy} ${fz}`, `track ${i ?? "off"}`, `best ${best}/${TRACK.length - 1}`);
+      if (best >= TRACK.length - 2) {
+        out("CART", "ARRIVED", `t=${s / 2}s`);
+        break;
+      }
+      if (best === lastBest) still++;
+      else still = 0;
+      lastBest = best;
+      if (still >= 16) {
+        const c = TRACK[best];
+        out("CART", "STALLED", `best ${best}`, `at ${fx} ${fy} ${fz}`, `rail ${c}`, dim.getBlock({ x: c[0], y: c[1], z: c[2] })?.typeId);
+        for (let j = Math.max(0, best - 2); j <= Math.min(TRACK.length - 1, best + 3); j++) {
+          const r = TRACK[j];
+          const b = dim.getBlock({ x: r[0], y: r[1], z: r[2] });
+          out("CART", "rail", j, r.join(" "), b?.typeId, JSON.stringify(b?.permutation.getAllStates()));
+        }
+        break;
+      }
+    }
+    if (kart.isValid) kart.remove();
+    if (rider.isValid) rider.remove();
+  });
+  out("CART", "done");
+}
+
+system.afterEvents.scriptEventReceive.subscribe((e) => {
+  if (!e.id.startsWith("ws:")) return;
+  const a = e.message.trim().split(/\s+/).filter(Boolean).map(Number);
+  const cmd = e.id.slice(3);
+  const run = async () => {
+    if (cmd === "ping") out("PONG", world.getDefaultSpawnLocation().x, world.getDefaultSpawnLocation().y, world.getDefaultSpawnLocation().z);
+    else if (cmd === "scan") await scan(a[0], a[1], a[2], a[3]);
+    else if (cmd === "check") await check();
+    else if (cmd === "setblock") {
+      const [x, y, z] = a;
+      const id = e.message.trim().split(/\s+/)[3];
+      await withArea("ws_set", x, z, x, z, async () => {
+        const b = ov().getBlock({ x, y, z });
+        b.setType(id);
+        out("SET", x, y, z, ov().getBlock({ x, y, z }).typeId);
+      });
+    }
+    else if (cmd === "cart") await cart(a[0] || 400);
+    else out("ERR", `unknown command ${cmd}`);
+  };
+  run().catch((err) => out("ERR", `${cmd}: ${err}`));
+});
+
+out("READY");
