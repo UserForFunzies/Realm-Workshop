@@ -106,13 +106,15 @@ def _state_value(w: _W, name: str, v):
         w.string(str(v))
 
 
-def write_mcstructure(path: str, blocks: np.ndarray, pal: Palette) -> None:
-    """blocks: int array [x, y, z] of global palette ids (VOID = structure void)."""
+def write_mcstructure(path: str, blocks: np.ndarray, pal: Palette, liquid: np.ndarray | None = None) -> None:
+    """blocks: int array [x, y, z] of global palette ids (VOID = structure void).
+    liquid: optional array of the same shape for the second (waterlogged) layer, VOID where empty."""
     sx, sy, sz = blocks.shape
     flat = blocks.reshape(-1)  # x-major, then y, then z: the .mcstructure order
-    used = np.unique(flat)
+    lflat = liquid.reshape(-1) if liquid is not None else None
+    used = np.unique(flat if lflat is None else np.concatenate([flat, lflat]))
     used = used[used != VOID]
-    lut = np.full(int(blocks.max()) + 1, -1, dtype=np.int32)
+    lut = np.full(int(max(blocks.max(), 0 if liquid is None else liquid.max())) + 1, -1, dtype=np.int32)
     lut[used] = np.arange(len(used), dtype=np.int32)
     idx = lut[flat].astype("<i4")
     w = _W()
@@ -121,7 +123,8 @@ def write_mcstructure(path: str, blocks: np.ndarray, pal: Palette) -> None:
     w.named(9, "size"); w.raw("b", 3); w.raw("i", 3); w.raw("3i", sx, sy, sz)
     w.named(10, "structure")
     w.named(9, "block_indices"); w.raw("b", 9); w.raw("i", 2)
-    for layer in (idx, np.full(idx.shape, -1, dtype="<i4")):
+    second = lut[lflat].astype("<i4") if lflat is not None else np.full(idx.shape, -1, dtype="<i4")
+    for layer in (idx, second):
         w.raw("b", 3); w.raw("i", len(layer)); w.b.write(layer.tobytes())
     w.named(9, "entities"); w.raw("b", 10); w.raw("i", 0)
     w.named(10, "palette")

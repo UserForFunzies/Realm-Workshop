@@ -12,7 +12,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-VERSION = [2, 2, 0]
+VERSION = [2, 3, 0]
 work, rel = sys.argv[1], sys.argv[2]
 reuse = "--reuse" in sys.argv
 
@@ -21,6 +21,7 @@ BUILDS = {
     "castle": {"label": "Royal Castle", "gen": os.path.join(ROOT, "castle", "gen.py"), "startLabel": "Bridge"},
     "wizard": {"label": "Wizard's Tower", "gen": os.path.join(ROOT, "wizard", "gen.py"), "startLabel": "Broken bridge"},
     "shire": {"label": "Hobbit Village", "gen": os.path.join(ROOT, "hobbit", "gen.py"), "startLabel": "Village lane"},
+    "mobfarm": {"label": "Mob Farm", "gen": os.path.join(ROOT, "mobfarm", "gen.py"), "startLabel": "Tower door"},
 }
 
 pack = os.path.join(work, "RealmBuilds_BP")

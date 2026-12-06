@@ -2,6 +2,7 @@
 // Console: scriptevent ws:<command> <args>. Results are logged as lines starting with "WS|".
 import { system, world } from "@minecraft/server";
 import { SAMPLES, SPOTS, START, TRACK } from "./testdata.js";
+import { MOBTEST } from "./mobtest.js";
 
 const out = (...parts) => console.log(["WS", ...parts].join("|"));
 const ov = () => world.getDimension("overworld");
@@ -151,6 +152,55 @@ async function light() {
   out("LIGHT", "done");
 }
 
+// Mob farm test: spawn zombies on the platforms, watch them reach the pit, check their health,
+// then kill them and count the loot that the hoppers move into the chests.
+async function mobtest() {
+  const dim = ov();
+  const { spawns, chests, box, lift } = MOBTEST;
+  await withArea("ws_mob", box[0], box[1], box[2], box[3], async () => {
+    if (lift) {
+      const pig = dim.spawnEntity("minecraft:pig", { x: lift[0] + 0.5, y: lift[1], z: lift[2] + 0.5 });
+      const b0 = dim.getBlock({ x: lift[0], y: lift[1], z: lift[2] });
+      out("MOB", "lift block", b0?.typeId);
+      for (let t = 0; t < 6; t++) {
+        await system.waitTicks(40);
+        out("MOB", "pig in lift", `t=${(t + 1) * 2}s`, `y=${Math.floor(pig.location.y)}`);
+      }
+      pig.remove();
+    }
+    const mobs = spawns.map(([x, y, z], i) => {
+      const e = dim.spawnEntity("minecraft:zombie", { x: x + 0.5, y, z: z + 0.5 });
+      return { e, i, from: y };
+    });
+    for (let t = 0; t <= 60; t += 10) {
+      await system.waitTicks(200);
+      out("MOB", `t=${t + 10}s`, mobs.map(({ e }) => (e.isValid ? `${Math.floor(e.location.y)}/${e.getComponent("minecraft:health")?.currentValue}` : "dead")).join(" "));
+    }
+    let atPit = 0;
+    for (const { e } of mobs) {
+      if (!e.isValid) continue;
+      if (e.location.y < box[4]) atPit++;
+      e.kill();
+    }
+    out("MOB", "alive in pit", atPit, "of", mobs.length);
+    await system.waitTicks(200);
+    let items = 0;
+    for (const [x, y, z] of chests) {
+      const inv = dim.getBlock({ x, y, z })?.getComponent("minecraft:inventory")?.container;
+      if (!inv) continue;
+      for (let i = 0; i < inv.size; i++) {
+        const it = inv.getItem(i);
+        if (it) {
+          items += it.amount;
+          out("MOB", "chest item", it.typeId, it.amount);
+        }
+      }
+    }
+    out("MOB", "items in chests", items);
+  });
+  out("MOB", "done");
+}
+
 // Ride test: an empty minecart is launched from the base station and followed until it stops.
 async function cart(maxSeconds) {
   const dim = ov();
@@ -219,6 +269,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     else if (cmd === "scan") await scan(a[0], a[1], a[2], a[3]);
     else if (cmd === "check") await check();
     else if (cmd === "light") await light();
+    else if (cmd === "mobtest") await mobtest();
     else if (cmd === "setblock") {
       const [x, y, z] = a;
       const id = e.message.trim().split(/\s+/)[3];

@@ -3,6 +3,7 @@
 //   /scriptevent castle:place        Royal Castle
 //   /scriptevent wizard:place        Wizard's Tower
 //   /scriptevent shire:place         Hobbit Village
+//   /scriptevent mobfarm:place       Mob Farm
 // Each takes the same arguments:
 //   (nothing)                 centre on where you stand, entrance facing south
 //   <rot>                     rot = 0, 90, 180 or 270 (turns the build: 0 south, 90 west, 180 north, 270 east)
@@ -122,6 +123,24 @@ async function place(MANIFEST, player, dim, cx, groundY, cz, rot) {
       tm.removeTickingArea(area);
     }
     await system.waitTicks(2);
+  }
+  // blocks that need the game to update them after placing (a bubble column starts from its soul sand)
+  for (const [rx, ry, rz, name] of MANIFEST.refresh ?? []) {
+    const [qx, qz] = turn(rx, rz, rot, n);
+    const at = { x: ox + qx, y: oy + ry, z: oz + qz };
+    const area = `rb_refresh_${system.currentTick}`;
+    try {
+      await tm.createTickingArea(area, { dimension: dim, from: at, to: at });
+      const blk = dim.getBlock(at);
+      blk?.setType("minecraft:stone");
+      await system.waitTicks(2);
+      blk?.setType(name);
+      await system.waitTicks(10);
+    } catch (err) {
+      console.warn(`${TAG}|refresh failed: ${err}`);
+    } finally {
+      if (tm.hasTickingArea(area)) tm.removeTickingArea(area);
+    }
   }
   // one villager per cottage bed, so the village is lived in and the job blocks give trades
   say(player, "lanterns set");
