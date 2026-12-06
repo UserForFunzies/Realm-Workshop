@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = [1, 2, 0]
+VERSION = [1, 3, 0]
 work, rel = sys.argv[1], sys.argv[2]
 gen_out = os.path.join(work, "gen")
 subprocess.run([sys.executable, os.path.join(HERE, "gen.py"), gen_out], check=True)

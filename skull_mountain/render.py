@@ -52,7 +52,9 @@ if missing:
 COL.update({"polished_diorite": (192, 193, 194), "polished_andesite": (132, 134, 133), "diorite_wall": (190, 189, 190),
             "bone_block": (229, 225, 207), "stripped_spruce_log": (115, 89, 52), "white_wool": (233, 236, 236),
             "skeleton_skull": (200, 200, 200), "raw_iron_block": (166, 136, 107), "coal_block": (16, 16, 16), "crafting_table": (130, 95, 60),
-            "anvil": (70, 70, 70), "grindstone": (140, 140, 140), "spruce_trapdoor": (103, 79, 47), "polished_blackstone_button": (53, 48, 56)})
+            "anvil": (70, 70, 70), "oak_planks": (162, 130, 78), "glass_pane": (190, 220, 230), "wooden_door": (140, 105, 60),
+            "poppy": (200, 30, 30), "cornflower": (70, 100, 220), "dandelion": (240, 220, 40), "allium": (180, 100, 220), "azure_bluet": (230, 230, 240),
+            "oxeye_daisy": (240, 240, 230), "lily_of_the_valley": (240, 240, 240), "red_tulip": (220, 40, 40), "pink_tulip": (240, 160, 200), "flower_pot": (120, 60, 40), "grindstone": (140, 140, 140), "spruce_trapdoor": (103, 79, 47), "polished_blackstone_button": (53, 48, 56)})
 
 
 def colour(n):
@@ -158,6 +160,8 @@ def front(path):
 front(os.path.join(img, "04_skull_front.png"))
 oblique(os.path.join(img, "10_station_closeup.png"), yaw_deg=35, elev_deg=35, scale=7,
         crop=(C - 30, C + 45, C + 85, C + 130, 0), title="Base station and camp from the south-west")
+oblique(os.path.join(img, "11_garden.png"), yaw_deg=200, elev_deg=40, scale=5,
+        crop=(C - 75, C + 76, zc - 80, zc + 30, Y0 + 120), title="Skull garden from the north")
 oblique(os.path.join(img, "04b_skull_closeup.png"), yaw_deg=28, elev_deg=8, scale=6,
         crop=(C - 70, C + 71, zc - 70, zc + 70, Y0 + 110), title="Skull close-up from the south-west")
 

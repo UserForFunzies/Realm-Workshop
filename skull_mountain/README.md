@@ -2,15 +2,16 @@
 
 A ring of eight snowy peaks around a tall dark central mountain. A giant white skull is perched on the
 summit, with deep dark eye sockets, scowling brows, cheekbone arches, sutures and fangs. Below the mouth the
-mountain falls away in a sheer, overhung drop. A road runs through a gap in the ring to a base camp, and a
+mountain falls away in a sheer, overhung, craggy drop with rock spires. A lit garden ledge with four cottages
+rings the skull. A road runs through a gap in the ring to a base camp, and a
 powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `release/Skull-Mountain-Test-v3.mcworld` | Copy of your world with the build already placed |
-| `release/SkullMountain-v1.2.0.mcpack` | Behavior pack that places the build anywhere with one command |
+| `release/Skull-Mountain-Test-v4.mcworld` | Copy of your world with the build already placed |
+| `release/SkullMountain-v1.3.0.mcpack` | Behavior pack that places the build anywhere with one command |
 | `previews/` | Pictures rendered from the generator (top view, views, skull face, floor plans, side cut, track profile) |
 
 ## In the test world
@@ -39,13 +40,13 @@ powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Placing it in another world
 
-1. Import `SkullMountain-v1.2.0.mcpack` and turn it on in the world's **Behavior Packs**.
+1. Import `SkullMountain-v1.3.0.mcpack` and turn it on in the world's **Behavior Packs**.
 2. Turn on cheats.
 3. Stand where the centre should go and run `/scriptevent skullmtn:place`. You can also run `/scriptevent skullmtn:place <x> <y> <z> [rotation]`, where y is the ground height. `~` works for any of x, y and z.
 4. Rotation `0` puts the road on the south side. `90`, `180` and `270` turn the whole build clockwise.
 5. Placement takes about 2 minutes.
 
-The build is 448 × 448 blocks, so it overwrites everything in a 224-block radius, from 16 blocks below the ground up to about 216 above it. Make a backup first. Remove the pack afterwards: the build stays.
+The build only writes the mountains themselves: their feet reach 40 blocks below the ground level you place it at and fade out into the surrounding land with a ragged edge. Inside the ring of peaks it replaces everything, from 40 blocks below the ground up to the mountain tops. Make a backup first. Remove the pack afterwards: the build stays.
 
 ## Regenerating
 

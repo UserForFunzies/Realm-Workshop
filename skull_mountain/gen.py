@@ -23,11 +23,11 @@ from lib import AIR, VOID, Palette, fbm, ridged, write_mcstructure
 
 T0 = time.time()
 N = 448
-H = 288
-Y0 = 16
+H = 312
+Y0 = 40  # deep feet: the mountains reach 40 blocks below the ground level they are placed at
 C = N // 2
 RF = 218  # footprint radius
-CLEAR_TO = 34  # above the new surface, clear old trees/hills up to this rel height
+CLEAR_TO = 60  # inside the ring, clear old trees/hills up to this rel height
 rng = np.random.default_rng(20261201)
 P = Palette()
 
@@ -161,8 +161,14 @@ ring = np.where(ring > 0, ring, 0)
 
 valley = 4.0 * fbm((N, N), 45, 3, 31)
 S = np.maximum(np.maximum(core, ring), valley)
-# outer skirt down to the surrounding ground
-S = S * np.clip((RF - 6 - R) / 22, 0, 1)
+# the outer edge follows the mountains' own feet; a ragged safety limit keeps it inside the grid
+edge_n = fbm((N, N), 40, 3, 91)
+RF_EFF = RF - 6 - 20 * edge_n
+_t = np.clip((RF_EFF - R) / 55, 0, 1)
+FADE = _t * _t * (3 - 2 * _t)  # smooth: the outer slopes ease down to the ground over ~55 blocks
+S = S * FADE
+S = np.minimum(S, np.maximum(0, RF_EFF - R) * 0.6)  # never a step at the very edge
+MASS = np.maximum(core, ring) * FADE
 
 # --- road: from the south edge through the pass to the foot of the central mountain
 ROAD_END_Z = C + 103
@@ -196,12 +202,15 @@ ZC = C + 10  # skull centre z
 sk_d = np.hypot((X - C) / 30.0, (Z - (ZC - 8)) / 34.0)
 summit_n = fbm((N, N), 10, 3, 74)
 # the summit is cut down to a rocky seat for the skull; the back of the head rests in a low crest
-seat = S0 + 4 + 5 * summit_n + np.clip(-(Z - ZC) - 14, 0, 30) * 0.45 + np.clip(sk_d - 1.0, 0, None) * 22
+tier_edge = 1.38 + (summit_n - 0.5) * 0.12
+seat = S0 + 4 + np.where(sk_d > tier_edge, 4, 0) + (summit_n > 0.7) * 1  # two flat garden ledges
+seat = seat + np.clip(sk_d - 1.75, 0, None) * 40 + np.clip(-(Z - ZC) - 30, 0, 30) * np.clip(sk_d - 1.6, 0, 1) * 0.8  # rock rim
 S = np.minimum(S, np.where(sk_d < 2.2, seat, 1e9))
 SEAT = sk_d < 1.0
 # in front of the face the mountain falls away: a gorge that widens and drops toward the south
 front = (Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)
-S = np.where(front, np.minimum(S, S0 - 40 - (Z - ZC - 22) * 0.9 + (summit_n - 0.5) * 10), S)
+front_r = ridged((N, N), 14, 3, 75)
+S = np.where(front, np.minimum(S, S0 - 34 - (Z - ZC - 22) * 1.25 + (front_r - 0.45) * 26 + (summit_n - 0.5) * 8), S)
 COVER = (sk_d < 2.0) & ~front
 Sf = S.copy()
 S = np.round(S).astype(np.int16)
@@ -252,8 +261,12 @@ ROCK_CORE = np.array([DEEPSLATE, DEEPSLATE, B["tuff"], DEEPSLATE, B["cobbled_dee
 SUB = {B["grass_block"]: B["dirt"], B["podzol"]: B["dirt"], B["coarse_dirt"]: B["dirt"], B["grass_path"]: B["dirt"]}
 
 surf = (S + Y0).astype(np.int16)
+INNER = R < RING_R - 25
+PASS = (road_d < 16) & (Z > C + 100) & (MASS > 2)  # the road ends at the mountains' outer foot
+WRITE = INSIDE & (INNER | (S >= 1) | PASS)
+CLEAR_H = np.where(INNER, np.maximum(S + 1, CLEAR_TO), np.where(PASS, S + 30, S)).astype(np.int16)
 for x in range(N):
-    col_in = INSIDE[x]
+    col_in = WRITE[x]
     if not col_in.any():
         continue
     s = surf[x][None, :]  # (1, N)
@@ -266,33 +279,88 @@ for x in range(N):
     t = top[x][None, :]
     sub = np.vectorize(lambda v: SUB.get(int(v), int(v)), otypes=[np.uint16])(top[x])[None, :]
     col = np.where(depth == 0, t, np.where((depth > 0) & (depth <= 3), np.where(sub == t, rock, sub), rock))
-    col = np.where(depth < 0, np.where(rel <= np.maximum(S[x][None, :] + 1, CLEAR_TO), AIR, VOID), col)
+    col = np.where(depth < 0, np.where(rel <= CLEAR_H[x][None, :], AIR, VOID), col)
     col = np.where(col_in[None, :], col, VOID)
     G[x] = col.astype(np.uint16)
 log("fill done")
 
-# ----------------------------------------------------------------- crags and the overhang below the mouth
-# Fake 3D noise from three 2D noise planes: pits and knobs on every exposed rock face of the
-# central mountain, so the cliffs have texture instead of flat walls.
-log("crags")
+# ----------------------------------------------------------------- overhang, spires and crags
+log("overhang")
 n_xy = fbm((N, H), 6, 3, 81)
 n_zy = fbm((N, H), 6, 3, 82)
 n_xz = fbm((N, N), 6, 3, 83)
+big_xy = fbm((N, H), 12, 3, 84)
+# undercut below the jaw: the face under the skull leans back as it goes down, with a ragged,
+# uneven surface (bulges and bays), so jumping out of the mouth is a sheer, overhung drop
+uc = 0
+for x in range(C - 46, C + 47):
+    u = x - C
+    for rel in range(S0 - 60, S0 + 2):
+        depth = S0 + 2 - rel
+        y = gy(rel)
+        lean = min(12, depth * 0.2) + (big_xy[x, y] - 0.5) * 10 + (n_xy[x, y] - 0.5) * 4
+        half_w = 20 + depth * 0.3 + (n_zy[(x * 7) % N, y] - 0.5) * 10
+        if abs(u) >= half_w:
+            continue
+        z0 = ZC + int(round(22 - lean))
+        for z in range(max(z0, ZC + 8), ZC + 75):
+            if G[x, y, z] not in (AIR, VOID):
+                G[x, y, z] = AIR
+                uc += 1
+log("undercut", uc)
+# rock spires and pinnacles rising out of the drop in front of the skull; the lane straight out of
+# the mouth stays clear for dragons
 ROCKS = np.array([DEEPSLATE, B["cobbled_deepslate"], B["tuff"], B["andesite"], BASALT, B["stone"]], dtype=np.uint16)
+spires = 0
+for _ in range(400):
+    if spires >= 16:
+        break
+    sx = C + int(rng.integers(-60, 61))
+    sz = ZC + int(rng.integers(24, 92))
+    if not (0 <= sx < N and 0 <= sz < N) or not INSIDE[sx, sz] or road_d[sx, sz] < 12 or camp_d[sx, sz] < 24:
+        continue
+    base = ground_y0 = int(S[sx, sz])
+    lane = abs(sx - C) < 20
+    top_lim = S0 - 16 if lane else S0 + 4
+    hgt = int(rng.integers(18, 52))
+    top_rel = min(base + hgt, top_lim)
+    if top_rel - base < 12:
+        continue
+    r0 = rng.uniform(3.5, 7.0)
+    lean_x, lean_z = rng.uniform(-0.12, 0.12), rng.uniform(-0.08, 0.15)
+    for rel in range(base - 6, top_rel + 1):
+        t = (rel - base) / max(1, top_rel - base)
+        r = r0 * max(0.0, 1 - t) ** 0.7 + 0.6
+        cx_ = sx + lean_x * (rel - base)
+        cz_ = sz + lean_z * (rel - base)
+        y = gy(rel)
+        for dx in range(-8, 9):
+            for dz in range(-8, 9):
+                xx, zz = int(round(cx_)) + dx, int(round(cz_)) + dz
+                if not (0 <= xx < N and 0 <= zz < N):
+                    continue
+                if math.hypot(dx, dz) <= r + (n_xy[xx, y] - 0.5) * 2.2:
+                    G[xx, y, zz] = ROCKS[(rel // 3 + dx + dz) % len(ROCKS)]
+    spires += 1
+log("spires", spires)
+
+# crags: pits and knobs on every exposed rock face of the central mountain (fake 3D noise from
+# three 2D noise planes), so no cliff is a flat wall
+log("crags")
 is_rock = np.zeros(len(P.entries) + 64, bool)
 for nm in ("deepslate", "cobbled_deepslate", "tuff", "andesite", "basalt", "stone", "blackstone"):
     for i, (n_, st) in enumerate(P.entries):
         if n_ == "minecraft:" + nm:
             is_rock[i] = True
-core_zone = ZONE_CORE & (R < 110) & (road_d > 8) & (camp_d > 18)
+core_zone = ZONE_CORE & (R < 120) & (road_d > 8) & (camp_d > 18)
 for x in range(1, N - 1):
     if not core_zone[x].any():
         continue
-    n3 = (n_xy[x][None, :].T * 0 + n_xy[x][:, None] + n_zy[:, :].T + n_xz[x][None, :]) / 3.0  # (H, N)
+    n3 = (n_xy[x][:, None] + n_zy[:, :].T + n_xz[x][None, :]) / 3.0  # (H, N)
     col = G[x]
     solid_ = (col != AIR) & (col != VOID)
     air_nb = np.zeros_like(solid_)
-    air_nb[1:, :] |= ~solid_[:-1, :] & (col[:-1, :] == AIR)
+    air_nb[1:, :] |= (col[:-1, :] == AIR)
     air_nb[:-1, :] |= (col[1:, :] == AIR)
     air_nb[:, 1:] |= (col[:, :-1] == AIR)
     air_nb[:, :-1] |= (col[:, 1:] == AIR)
@@ -306,21 +374,7 @@ for x in range(1, N - 1):
     pick = ((n3 * 97).astype(int)) % len(ROCKS)
     col[knobs] = ROCKS[pick[knobs]]
     G[x] = col
-# undercut below the jaw: the rock face under the skull leans back as it goes down, so jumping
-# out of the mouth is a sheer, overhung drop
-uc = 0
-for z in range(ZC + 10, ZC + 60):
-    for x in range(C - 40, C + 41):
-        u = x - C
-        for rel in range(S0 - 70, S0 + 2):
-            depth = S0 + 2 - rel  # 0 at the top, more further down
-            lean = min(14, depth * 0.22)
-            if z - ZC > 22 - lean and abs(u) < 20 + depth * 0.35 + (n_xz[x, z] - 0.5) * 6:
-                y = gy(rel)
-                if G[x, y, z] not in (AIR, VOID):
-                    G[x, y, z] = AIR
-                    uc += 1
-log("crags done; undercut", uc)
+log("crags done")
 
 # ----------------------------------------------------------------- the skull
 log("skull")
@@ -390,11 +444,22 @@ arch = sd_cap((21, 27, 14), (24.5, 29, -6), (1.8, 1.6), AU)
 fossa = sd_ell((24.5, 33, 3), (4.5, 6, 8), AU)
 hollow_cheek = sd_ell((18, 17, 24), (5, 4, 6), AU)
 crest = sd_cap((0, 46, 26), (0, 62, 6), (1.6, 1.2))
-dsdf = smin(sdf, brow, 2)
-dsdf = smin(dsdf, arch, 1.5)
-dsdf = np.minimum(dsdf, crest)
+# deep socket bowls around each eye and the nose, so the holes sit far back under the brow
+bowl = sd_ell((14.3, 33.0, 24.0), (11.5, 8.5, 7.0), AU)
+nbowl = sd_ell((0, 28.5, 27.0), (5.5, 6.5, 4.0))
+dsdf = smax(sdf, -bowl, 2.5)
+dsdf = smax(dsdf, -nbowl, 2)
 dsdf = smax(dsdf, -fossa, 2)
 dsdf = smax(dsdf, -hollow_cheek, 2)
+# bone surface relief: lumps, plates and grooves 1-2 blocks deep (fake 3D noise from three planes)
+_su, _sv, _sw = SX1 - SX0, SV1 - SV0, SZ1 - SZ0
+rel_n = (fbm((_su, _sv), 3.5, 2, 61)[:, :, None] + fbm((_sw, _sv), 3.5, 2, 62).T[None, :, :] + fbm((_su, _sw), 3.5, 2, 63)[:, None, :]) / 3
+plate = (ridged((_su, _sv), 7, 2, 64)[:, :, None] + ridged((_su, _sw), 7, 2, 65)[:, None, :]) / 2
+dsdf = dsdf + (rel_n - 0.5) * 3.2 - (plate - 0.4) * 1.2
+# ridges added after the bowls, so they overhang them
+dsdf = smin(dsdf, brow, 2)
+dsdf = smin(dsdf, arch, 1.5)
+dsdf = np.minimum(dsdf, crest)
 HOLLOW = sdf < -3.0
 # keep a solid wall of at least 1.5 blocks inside every recess
 SOLID = (dsdf < 0) | ((sdf < -1.5) & ~HOLLOW)
@@ -437,9 +502,27 @@ sn = skull_noise[:, None, :]
 gu_, gy_, gw_ = np.gradient(dsdf)
 gl = np.sqrt(gu_ ** 2 + gy_ ** 2 + gw_ ** 2) + 1e-6
 NY = gy_ / gl
-skull_mat = np.where(sn > 0.62, P("bone_block", pillar_axis="y", deprecated=0), B["calcite"]).astype(np.uint16)
-skull_mat = np.where(NY > 0.45, np.where(sn > 0.4, P("smooth_quartz"), B["calcite"]), skull_mat)
-skull_mat = np.where(NY < -0.35, np.where(sn > 0.45, P("diorite"), P("polished_diorite")), skull_mat)
+# shading: how enclosed each block is (creases and recesses are darker), plus light from above
+occ_src = (dsdf < 0).astype(np.float32)
+cs = np.pad(occ_src, 3).cumsum(0).cumsum(1).cumsum(2)
+k_ = 5
+occ = (cs[k_:, k_:, k_:] - cs[:-k_, k_:, k_:] - cs[k_:, :-k_, k_:] - cs[k_:, k_:, :-k_]
+       + cs[:-k_, :-k_, k_:] + cs[:-k_, k_:, :-k_] + cs[k_:, :-k_, :-k_] - cs[:-k_, :-k_, :-k_])
+occ = occ[: _su, : _sv, : _sw] / float(k_ ** 3)
+rnd = np.random.default_rng(66).random(U.shape)
+shade = occ * 1.6 - NY * 0.35 + rnd * 0.3
+TIERS = [
+    [P("smooth_quartz"), B["calcite"], B["calcite"]],
+    [P("bone_block", pillar_axis="y", deprecated=0), B["calcite"], P("smooth_quartz")],
+    [P("bone_block", pillar_axis="y", deprecated=0), P("diorite"), B["calcite"]],
+    [P("diorite"), P("polished_diorite"), P("bone_block", pillar_axis="y", deprecated=0)],
+    [P("polished_andesite"), P("diorite"), B["tuff"]],
+]
+cuts = [0.78, 0.92, 1.04, 1.16]
+tier = np.digitize(shade, cuts)
+pick3 = (rnd * 3).astype(int) % 3
+LUT_T = np.array(TIERS, dtype=np.uint16)
+skull_mat = LUT_T[tier, pick3]
 coronal = (np.abs(W - (5 + 1.4 * np.sin(U * 0.9))) < 0.55) & (V > 46)
 sagittal = (np.abs(U - 1.1 * np.sin(W * 0.8)) < 0.55) & (V > 50) & (W < 5)
 lambdoid = (np.abs(W - (-30 + 0.35 * AU + 1.2 * np.sin(U * 0.8))) < 0.55) & (V > 30)
@@ -1273,7 +1356,7 @@ for x in range(N):
                 put(x, g0, z, B["mossy_cobblestone"] if mat_n2[x, z] > 0.55 else B["cobblestone"])
                 if get(x, g0 + 1, z) not in (AIR, VOID) and P.name(int(G[x, gy(g0 + 1), z])) in ("short_grass", "fern", "large_fern"):
                     put(x, g0 + 1, z, AIR)
-for k, (rx, rz) in enumerate(road_pts[::12]):
+for k, (rx, rz) in enumerate(road_pts[::7]):
     side = 1 if k % 2 else -1
     x, z = int(round(rx)) + side * 5, int(rz)
     g0 = ground_y(x, z)
@@ -1297,7 +1380,10 @@ for k in range(0, len(road_pts), 23):
                 if dx * dx + dz * dz + dy * dy <= 2 + rng.random() * 2:
                     put(bx + dx, g0 + 1 + dy, bz + dz, B["mossy_cobblestone"] if rng.random() < 0.5 else B["andesite"])
 # gate arches over the road where it enters the ring and where it reaches the camp
-for gz in (C + 186, C + 124):
+_outer = [int(rz) for rx, rz in road_pts
+          if all(WRITE[int(round(rx)) + s * 7, int(rz)] and MASS[int(round(rx)) + s * 7, int(rz)] > 14 for s in (-1, 1))]
+OUTER_GATE = max(_outer) - 2 if _outer else C + 160
+for gz in (OUTER_GATE, C + 124):
     rx = int(round(road_x(gz)))
     base = ground_y(rx, gz)
     if base is None:
@@ -1322,6 +1408,13 @@ for gz in (C + 186, C + 124):
             put(x_, top_ - 2, gz, LANTERN_HANG)
     put(rx, top_ + 1, gz, BONE)
     put(rx, top_ + 2, gz, SKULL_BLOCK)
+    for x_ in range(rx - 7, rx + 8):
+        for zz_ in (gz, gz + 1):
+            if get(x_, top_ + 1, zz_) == AIR or get(x_, top_ + 1, zz_) == VOID:
+                put(x_, top_ + 1, zz_, P("spruce_slab", **{"minecraft:vertical_half": "bottom"}))
+    for x_ in range(rx - 6, rx + 7, 4):
+        if x_ != rx:
+            put(x_, top_ + 1, gz + 1, LANTERN)
 # an abandoned wagon by the road
 wz = C + 160
 wx = int(round(road_x(wz))) - 9
@@ -1452,9 +1545,9 @@ def azalea_tree(x, z):
                     put(x + dx, g0 + h + dy, z + dz, AZF if rng.random() < 0.3 else AZ)
 
 
-cover_cols = np.argwhere((sk_d > 1.1) & (sk_d < 2.0) & INSIDE)
+cover_cols = np.argwhere((sk_d > 1.76) & (sk_d < 2.3) & INSIDE)
 for (x, z) in cover_cols[rng.permutation(len(cover_cols))[: len(cover_cols) // 55]]:
-    if near_track[x, z] or not (1.1 < sk_d[x, z] < 2.0) or front[x, z]:
+    if near_track[x, z] or not (1.76 < sk_d[x, z] < 2.3) or front[x, z]:
         continue  # trees around the seat, never on the skull or in front of it
     tb = int(G[x, gy(S[x, z]), z])
     if tb in (B["grass_block"], B["moss_block"], B["podzol"]) and SLOPE[x, z] < 1.2:
@@ -1500,6 +1593,175 @@ for x in range(C - 48, C + 49):
             put(x, y_, z + 1, AZF if rng.random() < 0.25 else AZ)
 log("overgrowth", grow, "trees on the cliff")
 
+# ----------------------------------------------------------------- garden around the skull
+log("garden")
+GARDEN = (sk_d > 1.03) & (sk_d < 1.74) & ~front & INSIDE & (SLOPE < 1.2)
+for (x, z) in np.argwhere(GARDEN):
+    if near_track[x, z]:
+        GARDEN[x, z] = False
+OAKP, OAKL, COB = P("oak_planks"), P("oak_log", pillar_axis="y"), B["cobblestone"]
+PANE = P("glass_pane")
+FLOWERS = [P(f) for f in ("poppy", "cornflower", "dandelion", "allium", "azure_bluet", "oxeye_daisy", "lily_of_the_valley", "red_tulip", "pink_tulip")]
+HEDGE = P("azalea_leaves", persistent_bit=True, update_bit=False)
+HEDGE_F = P("azalea_leaves_flowered", persistent_bit=True, update_bit=False)
+
+
+def surface_y(x, z):
+    """rel height of the top block that isn't a plant or decoration."""
+    if not (0 <= x < N and 0 <= z < N):
+        return None
+    col = G[x, :, z]
+    for y in range(H - 1, 0, -1):
+        b_ = int(col[y])
+        if b_ in (AIR, VOID):
+            continue
+        nm = P.name(b_)
+        if nm in ("short_grass", "fern", "large_fern", "deadbush", "moss_carpet", "snow_layer") or "leaves" in nm or "flower" in nm:
+            continue
+        return y - Y0
+    return None
+
+
+def lamp(x, z, h=3):
+    s_ = surface_y(x, z)
+    if s_ is None:
+        return
+    for dy in range(1, h + 1):
+        put(x, s_ + dy, z, B["dark_oak_fence"])
+    put(x, s_ + h + 1, z, LANTERN)
+
+
+def hut(cx, cz, face):
+    """A small villager-style cottage, door toward `face` (E/W/N/S)."""
+    hs = [surface_y(cx + dx, cz + dz) for dx in range(-5, 6) for dz in range(-5, 6)]
+    if any(v is None for v in hs):
+        return False
+    h = int(np.median(hs))
+    if max(hs) - min(hs) > 10:
+        return False  # too uneven for a pad
+    # skip spots that would cut into the skull
+    for dx in range(-5, 6):
+        for dz in range(-5, 6):
+            if sdf_at(cx + dx - C, h + 1 - S0, cz + dz - ZC) < 0.8 or sdf_at(cx + dx - C, h + 6 - S0, cz + dz - ZC) < 0.8:
+                return False
+    # level pad: fill up or cut down to h, grass on top, clear the air above
+    for dx in range(-5, 6):
+        for dz in range(-5, 6):
+            x, z = cx + dx, cz + dz
+            s_ = surface_y(x, z)
+            for rel in range(min(s_, h) - 3, h):
+                if get(x, rel, z) in (AIR, VOID):
+                    put(x, rel, z, B["dirt"] if rel > h - 3 else B["stone"])
+            put(x, h, z, B["grass_block"])
+            for rel in range(h + 1, h + 14):
+                put(x, rel, z, AIR)
+    x0, z0 = cx - 3, cz - 3
+    for dx in range(7):
+        for dz in range(7):
+            put(x0 + dx, h, z0 + dz, COB)
+    for dy in range(1, 4):
+        for dx in range(7):
+            for dz in range(7):
+                edge = dx in (0, 6) or dz in (0, 6)
+                if not edge:
+                    continue
+                corner_ = dx in (0, 6) and dz in (0, 6)
+                b_ = OAKL if corner_ else OAKP
+                if dy == 2 and not corner_ and (dx == 3 or dz == 3):
+                    b_ = PANE
+                put(x0 + dx, h + dy, z0 + dz, b_)
+    # gable roof along x with overhang, ridge planks, gable walls
+    for k in range(4):
+        for dx in range(-1, 8):
+            put(x0 + dx, h + 4 + k, z0 - 1 + k, stairs("spruce_stairs", "S"))
+            put(x0 + dx, h + 4 + k, z0 + 7 - k, stairs("spruce_stairs", "N"))
+        for dz in range(k, 7 - k):
+            put(x0, h + 4 + k, z0 + dz, OAKP)
+            put(x0 + 6, h + 4 + k, z0 + dz, OAKP)
+    for dx in range(-1, 8):
+        put(x0 + dx, h + 7, z0 + 3, P("spruce_slab", **{"minecraft:vertical_half": "bottom"}))
+    for dx in range(1, 6):
+        put(x0 + dx, h + 4, z0 + 3, OAKP)  # beam
+    # door in the middle of the side facing `face`, with lanterns on posts either side
+    ddx, ddz = DIRS[face]
+    door = (cx + ddx * 3, cz + ddz * 3)
+    card = {"E": "west", "W": "east", "N": "south", "S": "north"}[face]
+    put(door[0], h + 1, door[1], P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=False, **{"minecraft:cardinal_direction": card}))
+    put(door[0], h + 2, door[1], P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=True, **{"minecraft:cardinal_direction": card}))
+    lx_, lz_ = -ddz, ddx
+    for s in (-2, 2):
+        px, pz = door[0] + ddx + lx_ * s, door[1] + ddz + lz_ * s
+        put(px, h + 1, pz, B["dark_oak_fence"])
+        put(px, h + 2, pz, LANTERN)
+    # inside: a lantern hanging from the beam, a bed-roll, a table and a barrel
+    put(cx, h + 3, cz, LANTERN_HANG)
+    put(x0 + 1, h + 1, z0 + 1, P("crafting_table"))
+    put(x0 + 5, h + 1, z0 + 1, barrel())
+    put(x0 + 1, h + 1, z0 + 5, P("red_carpet"))
+    put(x0 + 2, h + 1, z0 + 5, P("red_carpet"))
+    put(x0 + 5, h + 1, z0 + 5, P("flower_pot", update_bit=False))
+    # a gravel path from the door toward the skull
+    px, pz = door[0] + ddx, door[1] + ddz
+    for _ in range(40):
+        if not (0 <= px < N and 0 <= pz < N) or sk_d[px, pz] < 1.03 or front[px, pz]:
+            break
+        s_ = surface_y(px, pz)
+        if s_ is not None and P.name(int(G[px, gy(s_), pz])) in ("grass_block", "podzol", "moss_block", "coarse_dirt", "dirt"):
+            put(px, s_, pz, B["grass_path"])
+            if get(px, s_ + 1, pz) != AIR and P.name(int(G[px, gy(s_ + 1), pz])) in ("short_grass", "fern", "moss_carpet"):
+                put(px, s_ + 1, pz, AIR)
+        tx, tz = C - px, ZC - 8 - pz
+        if abs(tx) > abs(tz):
+            px += 1 if tx > 0 else -1
+        else:
+            pz += 1 if tz > 0 else -1
+    HUTS.append((cx, cz, h))
+    return True
+
+
+HUTS = []
+cands = []
+for (cx, cz) in np.argwhere(GARDEN & (sk_d > 1.15) & (sk_d < 1.62)):
+    if cx % 2 or cz % 2 or not (8 <= cx < N - 8 and 8 <= cz < N - 8):
+        continue
+    win = S[cx - 5:cx + 6, cz - 5:cz + 6]
+    if not GARDEN[cx - 4:cx + 5, cz - 4:cz + 5].all() or near_track[cx - 8:cx + 9, cz - 8:cz + 9].any():
+        continue
+    cands.append((int(win.max() - win.min()), rng.random(), int(cx), int(cz)))
+cands.sort()
+for spread, _, cx, cz in cands:
+    if len(HUTS) >= 4 or spread > 9:
+        break
+    if any(abs(cx - hx) < 13 and abs(cz - hz) < 13 for hx, hz, _ in HUTS):
+        continue
+    tx, tz = C - cx, ZC - 8 - cz
+    face = ("E" if tx > 0 else "W") if abs(tx) > abs(tz) else ("S" if tz > 0 else "N")
+    hut(cx, cz, face)
+log("huts", len(HUTS))
+# flower beds, hedges and lamp posts on the garden ground
+bed_n = fbm((N, N), 5, 2, 95)
+lamps = 0
+for (x, z) in np.argwhere(GARDEN):
+    if any(abs(x - hx) <= 6 and abs(z - hz) <= 6 for hx, hz, _ in HUTS):
+        continue
+    s_ = surface_y(x, z)
+    if s_ is None:
+        continue
+    top_b = P.name(int(G[x, gy(s_), z]))
+    if top_b not in ("grass_block", "podzol", "moss_block"):
+        continue
+    above = get(x, s_ + 1, z)
+    if above not in (AIR,) and P.name(int(G[x, gy(s_ + 1), z])) not in ("short_grass", "fern", "moss_carpet"):
+        continue
+    if x % 7 == 0 and z % 7 == (x // 7) % 2 * 3:
+        lamp(x, z)
+        lamps += 1
+    elif bed_n[x, z] > 0.62:
+        put(x, s_ + 1, z, FLOWERS[int(rng.integers(len(FLOWERS)))])
+    elif 0.56 < bed_n[x, z] <= 0.6:
+        put(x, s_ + 1, z, HEDGE_F if rng.random() < 0.3 else HEDGE)
+log("garden lamps", lamps)
+
 # ----------------------------------------------------------------- lighting
 # Light every indoor spot a monster could spawn on (block light 0 with no sky above):
 # simulate block light, then set glowing blocks into the floor at the dark spots until none are left.
@@ -1522,13 +1784,15 @@ def light_tables():
     emit = np.array([LIGHT_OF.get(nm, 0) for nm in names], dtype=np.uint8)
     clear = np.array([name_has(nm, SEE_THROUGH) for nm in names])
     standable = np.array([not name_has(nm, SEE_THROUGH) and not name_has(nm, NO_SPAWN_ON) for nm in names])
-    empty = np.array([nm in ("air", "structure_void") for nm in names])
+    plants = ("short_grass", "fern", "large_fern", "deadbush", "poppy", "cornflower", "dandelion", "allium", "azure_bluet",
+              "oxeye_daisy", "lily_of_the_valley", "tulip", "snow_layer")
+    empty = np.array([nm in ("air", "structure_void") or name_has(nm, plants) for nm in names])
     return names, emit, clear, standable, empty
 
 
 # only the skull and the track matter (the open country is outdoors)
 LX0, LX1 = C - 150, C + 151
-LZ0, LZ1 = C - 150, C + 151
+LZ0, LZ1 = C - 150, N
 track_near = np.zeros((LX1 - LX0, H, LZ1 - LZ0), bool)
 for c in track_cells:
     x, y, z = c["x"] - LX0, c["y"] + Y0, c["z"] - LZ0
@@ -1536,6 +1800,9 @@ for c in track_cells:
 skull_box = np.zeros_like(track_near)
 skull_box[SX0 - LX0:SX1 - LX0, gy(S0 + SV0):gy(S0 + SV1), SZ0 - LZ0:SZ1 - LZ0] = HOLLOW
 CARE = track_near | skull_box
+OUT2 = GARDEN | ((road_d < 9) & (Z >= ROAD_END_Z - 6) & WRITE) | (camp_d < 28)
+CARE_OUT = np.zeros_like(track_near)
+CARE_OUT[:] = OUT2[LX0:LX1, None, LZ0:LZ1]
 
 
 def simulate():
@@ -1561,12 +1828,13 @@ def simulate():
     em = empty[sub]
     spot = np.zeros(sub.shape, bool)
     spot[:, 1:-1, :] = em[:, 1:-1, :] & em[:, 2:, :] & standable[sub[:, :-2, :]]
-    dark = spot & (L == 0) & ~sky & CARE
+    dark = spot & (L == 0) & ((~sky & CARE) | CARE_OUT)
     return dark, L
 
 
 fixes = 0
-for rnd in range(8):
+empty_tab = light_tables()[4]
+for rnd in range(24):
     dark, _ = simulate()
     pts = np.argwhere(dark)
     log(f"lighting round {rnd}: {len(pts)} dark spots")
@@ -1574,7 +1842,7 @@ for rnd in range(8):
         break
     placed_pts = []
     for (x, y, z) in pts:
-        if any(abs(x - a) + abs(y - b) + abs(z - c) < 10 for a, b, c in placed_pts[-400:]):
+        if any(abs(x - a) + abs(y - b) + abs(z - c) < 7 for a, b, c in placed_pts[-400:]):
             continue
         wx, wz = x + LX0, z + LZ0
         if (wx, y - 1 - Y0 + 0, wz) in PROTECT or (wx, y - 1 - Y0, wz) in PROTECT:
@@ -1583,6 +1851,10 @@ for rnd in range(8):
                 if P.name(int(G[wx + dx, y + 1, wz + dz])) not in ("air", "structure_void"):
                     G[wx + dx, y + 1, wz + dz] = B["shroomlight"]
                     break
+        elif CARE_OUT[x, y, z] and not CARE[x, y, z] and all(G[wx, y + k, wz] in (AIR, VOID) or empty_tab[G[wx, y + k, wz]] for k in range(3)):
+            G[wx, y, wz] = B["dark_oak_fence"]
+            G[wx, y + 1, wz] = B["dark_oak_fence"]
+            G[wx, y + 2, wz] = LANTERN
         else:
             G[wx, y - 1, wz] = FROG
         placed_pts.append((x, y, z))
@@ -1596,7 +1868,7 @@ _sky = np.cumsum((~_cl)[:, ::-1, :], axis=1)[:, ::-1, :] == 0
 _em = empty_[_sub]
 _spot = np.zeros(_sub.shape, bool)
 _spot[:, 1:-1, :] = _em[:, 1:-1, :] & _em[:, 2:, :] & standable_[_sub[:, :-2, :]]
-INDOOR_SPOTS = [(int(x) + LX0, int(y), int(z) + LZ0) for x, y, z in np.argwhere(_spot & ~_sky & CARE)]
+INDOOR_SPOTS = [(int(x) + LX0, int(y), int(z) + LZ0) for x, y, z in np.argwhere(_spot & ((~_sky & CARE) | CARE_OUT))]
 log(f"indoor spots: {len(INDOOR_SPOTS)}")
 
 # ----------------------------------------------------------------- output
