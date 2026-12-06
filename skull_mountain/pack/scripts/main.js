@@ -3,7 +3,7 @@
 //   /scriptevent skullmtn:place <rot>      rot = 0, 90, 180 or 270 (turns the road: 0 south, 90 west, 180 north, 270 east)
 //   /scriptevent skullmtn:place <x> <y> <z> [rot]   y = the ground level at the centre; ~ works too
 // Places the build in 64x64x64 pieces, loading each area first, so it works far from players.
-import { StructureRotation, system, world } from "@minecraft/server";
+import { BlockPermutation, StructureRotation, system, world } from "@minecraft/server";
 import { MANIFEST } from "./manifest.js";
 
 const ROT = { 0: StructureRotation.None, 90: StructureRotation.Rotate90, 180: StructureRotation.Rotate180, 270: StructureRotation.Rotate270 };
@@ -90,19 +90,29 @@ async function place(player, dim, cx, groundY, cz, rot) {
     if (done % 10 === 0 || done === MANIFEST.tiles.length) say(player, `${done}/${MANIFEST.tiles.length}`);
     await system.waitTicks(2);
   }
-  // pieces with hanging lanterns in their top layer go down again now that the piece above exists
-  for (const t of MANIFEST.tiles.filter((t) => t.redo)) {
-    const [tx, tz] = tileOrigin(t, rot, n);
-    const sx2 = rot === 90 || rot === 270 ? t.sz : t.sx;
-    const sz2 = rot === 90 || rot === 270 ? t.sx : t.sz;
-    const loc = { x: ox + tx, y: oy + t.dy, z: oz + tz };
-    const id = "skullmtn_redo";
-    if (tm.hasTickingArea(id)) tm.removeTickingArea(id);
-    await tm.createTickingArea(id, { dimension: dim, from: loc, to: { x: loc.x + sx2 - 1, y: loc.y, z: loc.z + sz2 - 1 } });
+  // hanging lanterns in a piece's top layer hang from the piece above, which came later: set them now
+  const groups = new Map();
+  for (const [hx, hy, hz, name, states] of MANIFEST.hang ?? []) {
+    const [qx, qz] = turn(hx, hz, rot, n);
+    const at = { x: ox + qx, y: oy + hy, z: oz + qz };
+    const key = `${Math.floor(at.x / 64)},${Math.floor(at.z / 64)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push([at, name, states]);
+  }
+  for (const [key, list] of groups) {
+    const [gx, gz] = key.split(",").map(Number);
+    const area = `skullmtn_hang_${gx}_${gz}`;
+    await tm.createTickingArea(area, { dimension: dim, from: { x: gx * 64, y: oy, z: gz * 64 }, to: { x: gx * 64 + 63, y: oy, z: gz * 64 + 63 } });
     try {
-      world.structureManager.place(t.id, dim, loc, { rotation: ROT[rot], includeEntities: false });
+      for (const [at, name, states] of list) {
+        try {
+          dim.getBlock(at)?.setPermutation(BlockPermutation.resolve(name, states));
+        } catch {
+          // leave it
+        }
+      }
     } finally {
-      tm.removeTickingArea(id);
+      tm.removeTickingArea(area);
     }
     await system.waitTicks(2);
   }

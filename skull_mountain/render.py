@@ -46,10 +46,27 @@ COL = {
     "ochre_froglight": (250, 235, 170), "shroomlight": (240, 150, 70), "smooth_basalt": (60, 60, 64),
 }
 names = [p[0].replace("minecraft:", "") for p in pal]
-missing = sorted({n for n in names if n not in COL})
+missing = []
 if missing:
     print("no colour for", missing)
-LUT = np.array([COL.get(n, (255, 0, 255)) for n in names], dtype=np.float32)
+COL.update({"polished_diorite": (192, 193, 194), "polished_andesite": (132, 134, 133), "diorite_wall": (190, 189, 190),
+            "bone_block": (229, 225, 207), "stripped_spruce_log": (115, 89, 52), "white_wool": (233, 236, 236),
+            "skeleton_skull": (200, 200, 200), "raw_iron_block": (166, 136, 107), "coal_block": (16, 16, 16), "crafting_table": (130, 95, 60),
+            "anvil": (70, 70, 70), "grindstone": (140, 140, 140), "spruce_trapdoor": (103, 79, 47), "polished_blackstone_button": (53, 48, 56)})
+
+
+def colour(n):
+    if n in COL:
+        return COL[n]
+    for suf in ("_stairs", "_slab", "_wall"):
+        if n.endswith(suf) and n[: -len(suf)] in COL:
+            return COL[n[: -len(suf)]]
+        if n.endswith(suf) and n[: -len(suf)] + "_planks" in COL:
+            return COL[n[: -len(suf)] + "_planks"]
+    return (255, 0, 255)
+
+
+LUT = np.array([colour(n) for n in names], dtype=np.float32)
 SOLIDISH = np.array([n not in ("air", "structure_void") and not n.startswith("light_block") for n in names])
 
 # ---------- top-down map with hillshade
@@ -139,6 +156,8 @@ def front(path):
 
 
 front(os.path.join(img, "04_skull_front.png"))
+oblique(os.path.join(img, "10_station_closeup.png"), yaw_deg=35, elev_deg=35, scale=7,
+        crop=(C - 30, C + 45, C + 85, C + 130, 0), title="Base station and camp from the south-west")
 oblique(os.path.join(img, "04b_skull_closeup.png"), yaw_deg=28, elev_deg=8, scale=6,
         crop=(C - 70, C + 71, zc - 70, zc + 70, Y0 + 110), title="Skull close-up from the south-west")
 

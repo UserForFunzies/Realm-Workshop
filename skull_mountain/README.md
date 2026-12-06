@@ -1,22 +1,23 @@
 # Skull Mountain (test build)
 
-A ring of eight snowy peaks around a tall dark central mountain. High on its south face a giant
-white skull sticks out of an overgrown cliff, with deep dark eye sockets and fangs. A road runs through a gap in the ring to a base camp, and a
+A ring of eight snowy peaks around a tall dark central mountain. A giant white skull is perched on the
+summit, with deep dark eye sockets, scowling brows, cheekbone arches, sutures and fangs. Below the mouth the
+mountain falls away in a sheer, overhung drop. A road runs through a gap in the ring to a base camp, and a
 powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `release/Skull-Mountain-Test-v2.mcworld` | Copy of your world with the build already placed |
-| `release/SkullMountain-v1.1.0.mcpack` | Behavior pack that places the build anywhere with one command |
+| `release/Skull-Mountain-Test-v3.mcworld` | Copy of your world with the build already placed |
+| `release/SkullMountain-v1.2.0.mcpack` | Behavior pack that places the build anywhere with one command |
 | `previews/` | Pictures rendered from the generator (top view, views, skull face, floor plans, side cut, track profile) |
 
 ## In the test world
 
 - Spawn is at X -44, Z -107. The range is centred at **X -44, Z -357**, 250 blocks north. Walk north and you reach the road.
 - **Base camp and cart station:** X -42, Y 64, Z -257. Put a minecart on the rail by the stone-brick block, get in, and press the button on top of that block.
-- The ride takes about 50 seconds and ends on floor 1 inside the skull, around X -56, Y 214, Z -331.
+- The ride takes about 49 seconds and ends on floor 1 inside the skull, around X -56, Y 214, Z -331.
 
 ## The skull
 
@@ -38,7 +39,7 @@ powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Placing it in another world
 
-1. Import `SkullMountain-v1.1.0.mcpack` and turn it on in the world's **Behavior Packs**.
+1. Import `SkullMountain-v1.2.0.mcpack` and turn it on in the world's **Behavior Packs**.
 2. Turn on cheats.
 3. Stand where the centre should go and run `/scriptevent skullmtn:place`. You can also run `/scriptevent skullmtn:place <x> <y> <z> [rotation]`, where y is the ground height. `~` works for any of x, y and z.
 4. Rotation `0` puts the road on the south side. `90`, `180` and `270` turn the whole build clockwise.
