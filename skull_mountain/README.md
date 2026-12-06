@@ -10,8 +10,7 @@ powered mine-cart track climbs from the camp to the skull's mouth.
 
 | File | What it is |
 |---|---|
-| `release/Skull-Mountain-Test-v5.mcworld` | Copy of your world with the build already placed |
-| `release/SkullMountain-v1.4.0.mcpack` | Behavior pack that places the build anywhere with one command |
+| `release/SkullMountain-v1.5.0.mcpack` | Behavior pack that places the build anywhere with one command |
 | `previews/` | Pictures rendered from the generator (top view, views, skull face, floor plans, side cut, track profile) |
 
 ## In the test world
@@ -40,7 +39,7 @@ powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Placing it in another world
 
-1. Import `SkullMountain-v1.4.0.mcpack` and turn it on in the world's **Behavior Packs**.
+1. Import `SkullMountain-v1.5.0.mcpack` and turn it on in the world's **Behavior Packs**.
 2. Turn on cheats.
 3. Stand where the centre should go and run `/scriptevent skullmtn:place`. You can also run `/scriptevent skullmtn:place <x> <y> <z> [rotation]`, where y is the ground height. `~` works for any of x, y and z.
 4. Rotation `0` puts the road on the south side. `90`, `180` and `270` turn the whole build clockwise.
@@ -54,3 +53,14 @@ The build only writes the mountains themselves: their feet reach 40 blocks below
 python build_pack.py <work dir> <release dir>    # generator + pack
 python render.py <work dir>/gen previews         # pictures
 ```
+
+## v1.5.0 (final polish)
+
+- The ring of peaks is closed all the way round; the road runs through a lantern-lit stone-brick tunnel.
+- The cart station sits in an enchanted dale: fireflies, flowering azaleas, moss, mushrooms and a lily pond.
+- The plateau village has 8 cottages (13 beds), a different job block in each, a well with a bell, 3 fenced
+  farms, paths and small touches. The placer adds one villager per bed.
+- Skull floor 3: a crafting and storage hall (every work station, chests, an ender chest, a level-30
+  enchanting table with 15 bookshelves) and 3 grand bedrooms.
+- Outdoor areas are lit with hidden light blocks instead of lamp posts.
+- Rock spires grow from the real ground, keep their distance and are rugged; floating rock is removed.

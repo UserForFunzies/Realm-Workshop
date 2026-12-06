@@ -116,6 +116,42 @@ async function place(player, dim, cx, groundY, cz, rot) {
     }
     await system.waitTicks(2);
   }
+  // one villager per cottage bed, so the village is lived in and the job blocks give trades
+  say(player, "lanterns set");
+  let villagers = 0;
+  const vpts = (MANIFEST.villagers ?? []).map(([vx, vy, vz]) => {
+    const [qx, qz] = turn(vx, vz, rot, n);
+    return { x: ox + qx + 0.5, y: oy + vy, z: oz + qz + 0.5 };
+  });
+  if (vpts.length) {
+    const xs = vpts.map((p) => Math.floor(p.x)), zs = vpts.map((p) => Math.floor(p.z));
+    const area = `skullmtn_village_${system.currentTick}`;
+    let timer;
+    const timeout = new Promise((_, rej) => (timer = system.runTimeout(() => rej(new Error("village area did not load")), 600)));
+    try {
+      await Promise.race([
+        tm.createTickingArea(area, { dimension: dim, from: { x: Math.min(...xs), y: oy, z: Math.min(...zs) }, to: { x: Math.max(...xs), y: oy, z: Math.max(...zs) } }),
+        timeout,
+      ]);
+      await system.waitTicks(20);
+      for (const at of vpts) {
+        try {
+          if (dim.getEntities({ location: at, maxDistance: 4, type: "minecraft:villager_v2" }).length === 0) {
+            dim.spawnEntity("minecraft:villager_v2", at);
+            villagers++;
+          }
+        } catch (err) {
+          console.warn(`SKULLMTN|villager failed: ${err}`);
+        }
+      }
+    } catch (err) {
+      say(player, `villagers skipped: ${err}`);
+    } finally {
+      system.clearRun(timer);
+      if (tm.hasTickingArea(area)) tm.removeTickingArea(area);
+    }
+  }
+  if (villagers) say(player, `${villagers} villagers moved in`);
   const [sx, sz] = turn(MANIFEST.start[0], MANIFEST.start[2], rot, n);
   say(player, `done. Mine-cart station: ${ox + sx} ${oy + y0 + MANIFEST.start[1]} ${oz + sz}`);
 }

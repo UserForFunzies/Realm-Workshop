@@ -52,7 +52,12 @@ if missing:
 COL.update({"polished_diorite": (192, 193, 194), "polished_andesite": (132, 134, 133), "diorite_wall": (190, 189, 190),
             "bone_block": (229, 225, 207), "stripped_spruce_log": (115, 89, 52), "white_wool": (233, 236, 236),
             "skeleton_skull": (200, 200, 200), "raw_iron_block": (166, 136, 107), "coal_block": (16, 16, 16), "crafting_table": (130, 95, 60),
-            "anvil": (70, 70, 70), "oak_planks": (162, 130, 78), "glass_pane": (190, 220, 230), "wooden_door": (140, 105, 60),
+            "anvil": (70, 70, 70), "bed": (170, 30, 30), "furnace": (110, 110, 110), "blast_furnace": (90, 90, 95), "smoker": (100, 80, 60), "smithing_table": (60, 50, 50),
+            "stonecutter_block": (130, 130, 130), "loom": (170, 140, 100), "cartography_table": (110, 90, 70), "fletching_table": (190, 170, 120),
+            "brewing_stand": (120, 110, 90), "cauldron": (60, 60, 60), "lectern": (160, 120, 70), "composter": (110, 80, 40), "ender_chest": (20, 60, 60),
+            "white_candle": (240, 240, 230), "dark_oak_slab": (66, 43, 20), "black_carpet": (25, 25, 30), "wheat": (220, 190, 80), "carrots": (240, 130, 30),
+            "potatoes": (200, 170, 80), "beetroot": (170, 40, 50), "farmland": (100, 70, 40), "water": (50, 90, 200), "bell": (240, 200, 60),
+            "beehive": (200, 160, 70), "sweet_berry_bush": (60, 90, 40), "spruce_fence_gate": (114, 84, 48), "oak_planks": (162, 130, 78), "glass_pane": (190, 220, 230), "wooden_door": (140, 105, 60),
             "poppy": (200, 30, 30), "cornflower": (70, 100, 220), "dandelion": (240, 220, 40), "allium": (180, 100, 220), "azure_bluet": (230, 230, 240),
             "oxeye_daisy": (240, 240, 230), "lily_of_the_valley": (240, 240, 240), "red_tulip": (220, 40, 40), "pink_tulip": (240, 160, 200), "flower_pot": (120, 60, 40), "grindstone": (140, 140, 140), "spruce_trapdoor": (103, 79, 47), "polished_blackstone_button": (53, 48, 56)})
 

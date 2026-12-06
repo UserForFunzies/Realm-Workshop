@@ -47,7 +47,7 @@ B = {
         "spruce_fence", "dark_oak_fence", "red_carpet", "black_carpet", "bookshelf", "redstone_block",
         "stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "web", "short_grass", "fern", "deadbush",
         "glowstone", "shroomlight", "iron_bars", "grass_path", "moss_carpet", "enchanting_table",
-        "crying_obsidian", "dripstone_block",
+        "crying_obsidian", "dripstone_block", "chiseled_stone_bricks",
     ]
 }
 DEEPSLATE = P("deepslate", pillar_axis="y")
@@ -189,7 +189,11 @@ for rx, rz in road_pts:
             seg = np.hypot(xs[lo:hi] - rx, dz)
             road_d[lo:hi, z2] = np.minimum(road_d[lo:hi, z2], seg)
 canyon = np.maximum(0, road_d - 3.5) * 1.9 + np.maximum(0, road_d - 14) * 1.5
-S = np.minimum(S, np.where(Z > ROAD_END_Z - 6, canyon, 1e9))
+# the ring of peaks stays closed: the road is cut open only in the valley and at the outer foot,
+# and runs through the ring in a tunnel
+ROAD_OPEN = (Z > ROAD_END_Z - 6) & ((R < RING_R - 32) | (MASS < 8))
+TUNNEL = (road_d <= 3.6) & (Z > ROAD_END_Z - 6) & ~ROAD_OPEN & (R < RF)
+S = np.minimum(S, np.where(ROAD_OPEN, canyon, 1e9))
 
 # --- base camp clearing at the road end, where the mine-cart track starts
 CAMP = (C + 6, C + 101)
@@ -202,19 +206,19 @@ ZC = C + 10  # skull centre z
 sk_d = np.hypot((X - C) / 30.0, (Z - (ZC - 8)) / 34.0)
 summit_n = fbm((N, N), 10, 3, 74)
 # the summit is cut down to a rocky seat for the skull; the back of the head rests in a low crest
-tier_edge = 1.38 + (summit_n - 0.5) * 0.12
+tier_edge = 1.6 + (summit_n - 0.5) * 0.12
 # The skull sits in a notch in the mountain: a flat plateau (two garden ledges) around its base,
 # the hillside rising behind it so the back of the head is buried, and rock rising around the rim.
 plateau = S0 + 12 + np.where(sk_d > tier_edge, 1, 0)  # level with the mouth floor: the jaw is buried
-rim = S0 + 8 + np.clip(sk_d - 1.85, 0, None) * 60 + (summit_n - 0.5) * 6
+rim = S0 + 13 + np.clip(sk_d - 2.2, 0, None) * 60 + (summit_n - 0.5) * 6
 back_r = ridged((N, N), 12, 3, 76)
 back = S0 + 4 + np.clip((ZC - 2) - Z, 0, None) * 1.45 + (back_r - 0.5) * 10
 target = np.maximum(np.maximum(plateau, rim), np.where(Z < ZC - 2, back, 0))
 S = np.where(sk_d < 3.2, np.minimum(S, target), S)
-PLATEAU = (sk_d < 1.85) & ~((Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)) & (Z >= ZC - 2)
+PLATEAU = (sk_d < 2.2) & ~((Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)) & (Z >= ZC - 2)
 S = np.where(PLATEAU, np.maximum(S, plateau), S)  # fill any low spots so the plateau is solid
 # below the plateau's edge the mountain falls away as a steep, rocky shoulder instead of a sheer column
-shoulder = plateau - np.clip(sk_d - 1.85, 0, None) * 75 - np.clip(sk_d - 1.85, 0, None) ** 2 * 40 + (back_r - 0.5) * 10
+shoulder = plateau - np.clip(sk_d - 2.2, 0, None) * 75 - np.clip(sk_d - 2.2, 0, None) ** 2 * 40 + (back_r - 0.5) * 10
 _fr = (Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)
 S = np.where((sk_d < 4.5) & ~_fr, np.maximum(S, shoulder), S)
 SEAT = sk_d < 1.0
@@ -260,8 +264,8 @@ green = COVER & ~steep
 top[green] = np.where(mat_n2[green] > 0.55, B["moss_block"], np.where(mat_n[green] > 0.6, B["podzol"], B["grass_block"]))
 top[COVER & steep] = np.where(mat_n2[COVER & steep] > 0.5, B["mossy_cobblestone"], B["stone"])
 # road surface
-road_core = (road_d <= 2.2) & (Z >= ROAD_END_Z - 2)
-road_edge = (road_d <= 3.4) & (Z >= ROAD_END_Z - 2) & ~road_core
+road_core = (road_d <= 2.2) & (Z >= ROAD_END_Z - 2) & ROAD_OPEN
+road_edge = (road_d <= 3.4) & (Z >= ROAD_END_Z - 2) & ~road_core & ROAD_OPEN
 top[road_core] = B["grass_path"]
 top[road_edge] = np.where(mat_n2[road_edge] > 0.5, B["coarse_dirt"], B["gravel"])
 S[road_core | road_edge] = 0
@@ -273,9 +277,9 @@ SUB = {B["grass_block"]: B["dirt"], B["podzol"]: B["dirt"], B["coarse_dirt"]: B[
 
 surf = (S + Y0).astype(np.int16)
 INNER = R < RING_R - 25
-PASS = (road_d < 16) & (Z > C + 100) & (MASS > 2)  # the road ends at the mountains' outer foot
+PASS = (road_d < 6) & ROAD_OPEN & (MASS >= 1) & ~INNER  # the short open cut where the tunnel leaves the outer foot
 WRITE = INSIDE & (INNER | (S >= 1) | PASS)
-CLEAR_H = np.where(INNER, np.maximum(S + 1, CLEAR_TO), np.where(PASS, S + 30, S)).astype(np.int16)
+CLEAR_H = np.where(INNER, np.maximum(S + 1, CLEAR_TO), np.where(PASS, S + 10, S)).astype(np.int16)
 for x in range(N):
     col_in = WRITE[x]
     if not col_in.any():
@@ -294,6 +298,46 @@ for x in range(N):
     col = np.where(col_in[None, :], col, VOID)
     G[x] = col.astype(np.uint16)
 log("fill done")
+
+# ----------------------------------------------------------------- road tunnel through the ring
+SBK = B["stone_bricks"]
+tun_pts = [(rx, rz) for rx, rz in road_pts if TUNNEL[int(round(rx)), int(rz)]]
+for (x, z) in np.argwhere(TUNNEL):
+    d = road_d[x, z]
+    h = 5 if d <= 2.4 else 4
+    for rel in range(1, h + 1):
+        put(x, rel, z, AIR)
+    put(x, 0, z, B["grass_path"] if d <= 1.6 else (B["gravel"] if mat_n2[x, z] > 0.5 else B["cobblestone"]))
+    for rel in range(-2, 0):
+        put(x, rel, z, B["stone"])
+    if get(x, h + 1, z) not in (AIR, VOID):
+        put(x, h + 1, z, SBK if mat_n2[x, z] > 0.35 else B["mossy_stone_bricks"])
+for (x, z) in np.argwhere((road_d > 3.6) & (road_d <= 4.6) & ~ROAD_OPEN & (Z > ROAD_END_Z - 6) & (R < RF)):
+    for rel in range(0, 6):
+        if get(x, rel, z) not in (AIR, VOID):
+            put(x, rel, z, SBK if (rel + x + z) % 5 else B["cracked_stone_bricks"])
+TUNNEL_LAMPS = []
+for k, (rx, rz) in enumerate(tun_pts):
+    x, z = int(round(rx)), int(rz)
+    if k % 9 == 4:
+        put(x, 6, z, SBK)
+        put(x, 5, z, LANTERN_HANG)
+        TUNNEL_LAMPS.append((x, z))
+# portals at both ends: a stone-brick arch with lanterns on ledges either side
+for (rx, rz) in (tun_pts[:1] + tun_pts[-1:]) if tun_pts else []:
+    x, z = int(round(rx)), int(rz)
+    for dx in range(-5, 6):
+        for rel in range(0, 8):
+            if abs(dx) >= 4 or rel >= 6:
+                put(x + dx, rel, z, B["chiseled_stone_bricks"] if (rel == 6 and dx == 0) else SBK)
+        for rel in range(1, 6):
+            if abs(dx) < 4 and not (rel == 5 and abs(dx) == 3):
+                put(x + dx, rel, z, AIR)
+    put(x + 3, 5, z, SBK)
+    put(x - 3, 5, z, SBK)
+    for s in (-5, 5):
+        put(x + s, 8, z, LANTERN)
+log("road tunnel", len(tun_pts), "road points")
 
 # ----------------------------------------------------------------- overhang, spires and crags
 log("overhang")
@@ -319,45 +363,55 @@ for x in range(C - 46, C + 47):
                 G[x, y, z] = AIR
                 uc += 1
 log("undercut", uc)
-# rock spires and pinnacles rising out of the drop in front of the skull; the lane straight out of
-# the mouth stays clear for dragons
+# rock spires rising out of the drop in front of the skull. Each one grows from the real ground
+# (measured before any spire exists), they keep their distance, and they are rugged: lobed,
+# leaning, stepped, with broken tops. The lane straight out of the mouth stays clear for dragons.
 ROCKS = np.array([DEEPSLATE, B["cobbled_deepslate"], B["tuff"], B["andesite"], BASALT, B["stone"]], dtype=np.uint16)
-spires = 0
-for _ in range(400):
-    if spires >= 16:
+_sol = (G != AIR) & (G != VOID)
+GROUND = np.where(_sol.any(axis=1), H - 1 - np.argmax(_sol[:, ::-1, :], axis=1), 0) - Y0  # rel top before spires
+spire_pts = []
+for _ in range(600):
+    if len(spire_pts) >= 13:
         break
-    sx = C + int(rng.integers(-60, 61))
-    sz = ZC + int(rng.integers(24, 92))
-    if not (0 <= sx < N and 0 <= sz < N) or not INSIDE[sx, sz] or road_d[sx, sz] < 12 or camp_d[sx, sz] < 24:
+    sx = C + int(rng.integers(-62, 63))
+    sz = ZC + int(rng.integers(28, 95))
+    if not (10 <= sx < N - 10 and 10 <= sz < N - 10) or not INSIDE[sx, sz] or road_d[sx, sz] < 14 or camp_d[sx, sz] < 26:
         continue
-    colm = G[sx, :, sz]
-    nzs = np.nonzero((colm != AIR) & (colm != VOID))[0]
-    if not len(nzs):
+    if any(math.hypot(sx - px, sz - pz) < 17 for px, pz in spire_pts):
         continue
-    base = int(nzs.max()) - Y0  # the real ground under the spire
+    base = int(GROUND[max(0, sx - 3):sx + 4, max(0, sz - 3):sz + 4].min())  # lowest ground around the foot
     lane = abs(sx - C) < 20
-    top_lim = S0 - 16 if lane else S0 + 4
-    hgt = int(rng.integers(18, 52))
-    top_rel = min(base + hgt, top_lim)
-    if top_rel - base < 12:
+    top_lim = S0 - 16 if lane else S0 + 2
+    top_rel = min(base + int(rng.integers(20, 48)), top_lim)
+    if top_rel - base < 14:
         continue
-    r0 = rng.uniform(3.5, 7.0)
-    lean_x, lean_z = rng.uniform(-0.12, 0.12), rng.uniform(-0.08, 0.15)
-    for rel in range(base - 6, top_rel + 1):
-        t = (rel - base) / max(1, top_rel - base)
-        r = r0 * max(0.0, 1 - t) ** 0.7 + 0.6
-        cx_ = sx + lean_x * (rel - base)
-        cz_ = sz + lean_z * (rel - base)
+    r0 = rng.uniform(5.0, 8.5)
+    lean_x, lean_z = rng.uniform(-0.1, 0.1), rng.uniform(-0.05, 0.12)
+    lobes = rng.uniform(0, 2 * math.pi, 3)
+    for rel in range(base - 8, top_rel + 1):
+        t = max(0.0, (rel - base) / max(1, top_rel - base))
+        r = r0 * (1 - t) ** 0.85 + 0.8
+        r *= 1.0 - 0.12 * ((rel // 5) % 2)  # stepped ledges
+        cx_ = sx + lean_x * max(0, rel - base)
+        cz_ = sz + lean_z * max(0, rel - base)
         y = gy(rel)
-        for dx in range(-8, 9):
-            for dz in range(-8, 9):
+        if y < 0:
+            continue
+        for dx in range(-10, 11):
+            for dz in range(-10, 11):
                 xx, zz = int(round(cx_)) + dx, int(round(cz_)) + dz
                 if not (0 <= xx < N and 0 <= zz < N):
                     continue
-                if math.hypot(dx, dz) <= r + (n_xy[xx, y] - 0.5) * 2.2:
+                ang = math.atan2(dz, dx)
+                lobe = 1 + 0.22 * sum(math.cos(ang - L_) for L_ in lobes) / 3
+                if math.hypot(dx, dz) <= r * lobe + (n_xy[xx, y] - 0.5) * 2.5:
                     G[xx, y, zz] = ROCKS[(rel // 3 + dx + dz) % len(ROCKS)]
-    spires += 1
-log("spires", spires)
+    # a broken top: knock a few blocks off one side
+    for k in range(int(rng.integers(2, 5))):
+        bx, bz = sx + int(lean_x * (top_rel - base)) + int(rng.integers(-1, 2)), sz + int(lean_z * (top_rel - base)) + int(rng.integers(-1, 2))
+        put(bx, top_rel - k, bz, AIR)
+    spire_pts.append((sx, sz))
+log("spires", len(spire_pts))
 
 # crags: pits and knobs on every exposed rock face of the central mountain (fake 3D noise from
 # three 2D noise planes), so no cliff is a flat wall
@@ -842,6 +896,8 @@ def ceiling(u, v, w):
 
 
 CHANDELIERS = []
+STR_LOG = {a_: P("stripped_spruce_log", pillar_axis=a_) for a_ in "xyz"}
+CANDLE_LIT = P("white_candle", candles=3, lit=True)
 
 
 def chandelier(u, w, v_floor, grand=False, drop=4):
@@ -951,13 +1007,6 @@ for w in range(-2, 9):
     for u in range(-5, 6):
         if walk_air(u, F3, w) and cheb(u, w - STW) > 7 and math.hypot(u, w - 3) < 5:
             sput(u, F3, w, B["red_carpet"])
-for (gu, gw) in [(-14, -4), (13, -6), (-10, 10), (11, 9)]:
-    for du in range(-3, 4):
-        for dw in range(-3, 4):
-            hh = 3 - int(math.hypot(du, dw) + 0.5)
-            for v in range(F3, F3 + max(0, hh)):
-                if walk_air(gu + du, v, gw + dw):
-                    sput(gu + du, v, gw + dw, B["gold_block"] if (du + dw) % 2 else B["raw_gold_block"])
 tw = 14
 while walk_air(0, F3, tw + 1):
     tw += 1
@@ -971,9 +1020,118 @@ for du in (-1, 1):
 for v in range(F3 + 2, F3 + 5):
     sput(0, v, tw, B["gilded_blackstone"])
 sput(0, F3 + 5, tw, B["gold_block"])
-for (u, w) in ((-12, 2), (12, 2), (0, -1)):
-    if walk_air(u, F3, w):
-        sput(u, F3, w, chest("north" if w > 0 else "south"))
+# F3, west side: the crafting and storage hall. Every job block and work station along the wall,
+# chests and barrels for storage, and a level-30 enchanting table ringed by 15 bookshelves.
+def west_edge(w, v=F3):
+    """First free floor cell from the west wall at depth w (after the wall lining)."""
+    for u in range(-40, -7):
+        if walk_air(u, v, w) and walk_air(u, v + 1, w):
+            return u
+    return None
+
+
+def east_edge(w, v=F3):
+    for u in range(40, 7, -1):
+        if walk_air(u, v, w) and walk_air(u, v + 1, w):
+            return u
+    return None
+
+
+STATIONS = [P("crafting_table"), P("furnace", **{"minecraft:cardinal_direction": "east"}),
+            P("blast_furnace", **{"minecraft:cardinal_direction": "east"}), P("smoker", **{"minecraft:cardinal_direction": "east"}),
+            P("anvil", **{"minecraft:cardinal_direction": "south"}), P("grindstone", attachment="standing", direction=1),
+            P("smithing_table"), P("stonecutter_block", **{"minecraft:cardinal_direction": "east"}), P("loom", direction=1),
+            P("cartography_table"), P("fletching_table"),
+            P("brewing_stand", brewing_stand_slot_a_bit=False, brewing_stand_slot_b_bit=False, brewing_stand_slot_c_bit=False),
+            P("cauldron", cauldron_liquid="water", fill_level=6), P("lectern", powered_bit=False, **{"minecraft:cardinal_direction": "east"}),
+            P("composter", composter_fill_level=0), P("ender_chest", **{"minecraft:cardinal_direction": "east"}),
+            P("crafting_table")]
+STATIONS_PLACED = []
+si = 0
+for w in range(-8, 16):
+    u = west_edge(w)
+    if u is None or si >= len(STATIONS):
+        continue
+    sput(u, F3, w, STATIONS[si])
+    STATIONS_PLACED.append(P.name(STATIONS[si]))
+    si += 1
+for w in range(-36, -9):
+    u = west_edge(w)
+    if u is None:
+        continue
+    sput(u, F3, w, chest("east"))
+    sput(u, F3 + 1, w, barrel())
+    if w % 4 == 0:
+        sput(u, F3 + 2, w, LANTERN)
+# the enchanting table: find a spot in the hall where the whole 5x5 ring fits
+ENCHANT = None
+for (eu, ew) in ((-17, -22), (-16, -26), (-18, -18), (-15, -28), (-19, -24), (-14, -22)):
+    if all(walk_air(eu + du, F3, ew + dw) and walk_air(eu + du, F3 + 1, ew + dw) for du in range(-2, 3) for dw in range(-2, 3)):
+        ENCHANT = (eu, ew)
+        break
+if ENCHANT:
+    eu, ew = ENCHANT
+    sput(eu, F3, ew, B["enchanting_table"])
+    ring_ = [(du, dw) for du in range(-2, 3) for dw in range(-2, 3) if max(abs(du), abs(dw)) == 2]
+    for (du, dw) in ring_:
+        if (du, dw) == (2, 0):
+            continue  # the way in, on the side facing the stairs
+        sput(eu + du, F3, ew + dw, B["bookshelf"])
+    for (du, dw) in ((-2, -2), (2, -2), (-2, 2), (2, 2)):
+        sput(eu + du, F3 + 1, ew + dw, CANDLE_LIT if "CANDLE_LIT" in globals() else LANTERN)
+    sput(eu + 3, F3, ew + 1, P("anvil", **{"minecraft:cardinal_direction": "south"}))
+log("F3 hall:", len(STATIONS_PLACED), "stations; enchanting table", "OK" if ENCHANT else "MISSING")
+
+# F3, east side: three grand bedrooms behind a timber wall, each with a double bed, nightstands,
+# a wardrobe chest, a rug and its own door
+PART_U = 8
+ROOMS = [(-34, -21), (-19, -5), (-3, 12)]
+DOAK = B["dark_oak_planks"]
+for w in range(-40, 20):
+    if not walk_air(PART_U, F3, w):
+        continue
+    for v in range(F3, F3 + 5):
+        if walk_air(PART_U, v, w):
+            sput(PART_U, v, w, STR_LOG["y"] if w % 4 == 0 else DOAK)
+    sput(PART_U, F3 + 5, w, P("dark_oak_slab", **{"minecraft:vertical_half": "bottom"})) if walk_air(PART_U, F3 + 5, w) else None
+for (w0, w1) in ROOMS[1:]:
+    for wb in (w0 - 1,):
+        for u in range(PART_U, 40):
+            if not is_hollow(u, F3, wb):
+                break
+            for v in range(F3, F3 + 5):
+                if walk_air(u, v, wb):
+                    sput(u, v, wb, STR_LOG["y"] if u % 4 == 0 else DOAK)
+BEDROOMS = 0
+for (w0, w1) in ROOMS:
+    mid = (w0 + w1) // 2
+    # door in the timber wall
+    sput(PART_U, F3, mid, P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=False, **{"minecraft:cardinal_direction": "east"}))
+    sput(PART_U, F3 + 1, mid, P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=True, **{"minecraft:cardinal_direction": "east"}))
+    ue = east_edge(mid)
+    if ue is None or ue - PART_U < 6:
+        continue
+    for u in range(PART_U + 1, ue + 1):
+        for w in range(w0, w1 + 1):
+            if walk_air(u, F3, w):
+                edge = u in (PART_U + 1, ue) or w in (w0, w1)
+                sput(u, F3, w, B["red_carpet"] if not edge else B["black_carpet"])
+    for dw in (0, 1):  # a double bed: two beds side by side, heads against the east wall
+        sput(ue, F3, mid + dw, P("bed", direction=3, head_piece_bit=True, occupied_bit=False))
+        sput(ue - 1, F3, mid + dw, P("bed", direction=3, head_piece_bit=False, occupied_bit=False))
+    for dw in (-1, 2):  # nightstands with lanterns
+        sput(ue, F3, mid + dw, barrel())
+        sput(ue, F3 + 1, mid + dw, LANTERN)
+    sput(PART_U + 1, F3, w0 + 1, chest("east"))
+    sput(PART_U + 2, F3, w0 + 1, chest("east"))
+    sput(PART_U + 1, F3, w1 - 1, P("flower_pot", update_bit=False))
+    sput(PART_U + 1, F3 + 1, w1 - 1, AIR)
+    sput((PART_U + ue) // 2, F3, w1 - 1, B["bookshelf"])
+    sput((PART_U + ue) // 2 + 1, F3, w1 - 1, B["bookshelf"])
+    sput((PART_U + ue) // 2, F3 + 1, w1 - 1, LANTERN)
+    BEDROOMS += 1
+log("F3 bedrooms:", BEDROOMS)
+
 # chandeliers: grand ones in the middle of each hall, then a grid of smaller ones
 chandelier(0, 10, F1, grand=True, drop=5) if not lane_clear(F1, 0, 10) else None
 for (fv, pts) in ((F1, [(-18, 8), (18, 8), (-18, -12), (18, -20), (0, -24)]),
@@ -1379,7 +1537,7 @@ for x in range(N):
                 put(x, g0, z, B["mossy_cobblestone"] if mat_n2[x, z] > 0.55 else B["cobblestone"])
                 if get(x, g0 + 1, z) not in (AIR, VOID) and P.name(int(G[x, gy(g0 + 1), z])) in ("short_grass", "fern", "large_fern"):
                     put(x, g0 + 1, z, AIR)
-for k, (rx, rz) in enumerate(road_pts[::7]):
+for k, (rx, rz) in enumerate([p_ for p_ in road_pts if ROAD_OPEN[int(round(p_[0])), int(p_[1])]][::15]):
     side = 1 if k % 2 else -1
     x, z = int(round(rx)) + side * 5, int(rz)
     g0 = ground_y(x, z)
@@ -1406,7 +1564,7 @@ for k in range(0, len(road_pts), 23):
 _outer = [int(rz) for rx, rz in road_pts
           if all(WRITE[int(round(rx)) + s * 7, int(rz)] and MASS[int(round(rx)) + s * 7, int(rz)] > 14 for s in (-1, 1))]
 OUTER_GATE = max(_outer) - 2 if _outer else C + 160
-for gz in (OUTER_GATE, C + 124):
+for gz in (C + 116,):
     rx = int(round(road_x(gz)))
     base = ground_y(rx, gz)
     if base is None:
@@ -1544,6 +1702,48 @@ for (lx_, lz_) in ((C - 10, ZT - 6), (C + 18, ZT + 8), (C - 10, ZT + 16), (C + 1
         put(lx_, g0 + dy, lz_, B["dark_oak_fence"])
     put(lx_, g0 + 4, lz_, LANTERN)
 
+# ----------------------------------------------------------------- the enchanted dale around the station
+log("dale")
+DALE = (camp_d > 12) & (camp_d < 34) & ~near_track & (road_d > 4.5)
+FIREFLY = P("firefly_bush")
+DALE_FLOWERS = [P(f) for f in ("allium", "azure_bluet", "lily_of_the_valley", "cornflower", "oxeye_daisy")]
+AZB = P("flowering_azalea")
+dale_n = fbm((N, N), 6, 2, 97)
+dale_touch = 0
+for (x, z) in np.argwhere(DALE):
+    g0 = ground_y(int(x), int(z))
+    if g0 is None:
+        continue
+    tb = P.name(int(G[x, gy(g0), z]))
+    if tb not in ("grass_block", "podzol", "moss_block", "coarse_dirt"):
+        continue
+    above = P.name(int(G[x, gy(g0 + 1), z]))
+    if above not in ("air", "short_grass", "fern"):
+        continue
+    r_ = rng.random()
+    if dale_n[x, z] > 0.66 and r_ < 0.5:
+        put(int(x), g0, int(z), B["moss_block"])
+        put(int(x), g0 + 1, int(z), B["moss_carpet"] if r_ < 0.3 else DALE_FLOWERS[int(rng.integers(len(DALE_FLOWERS)))])
+    elif r_ < 0.025:
+        put(int(x), g0 + 1, int(z), FIREFLY)
+    elif r_ < 0.035:
+        put(int(x), g0 + 1, int(z), AZB)
+    elif r_ < 0.045:
+        put(int(x), g0 + 1, int(z), P("brown_mushroom") if r_ < 0.04 else P("red_mushroom"))
+    else:
+        continue
+    dale_touch += 1
+# a small pond with lily pads beside the camp
+px_, pz_ = CAMP[0] - 16, CAMP[1] + 4
+for dx in range(-4, 5):
+    for dz in range(-3, 4):
+        if (dx / 4.5) ** 2 + (dz / 3.5) ** 2 <= 1 and not near_track[px_ + dx, pz_ + dz]:
+            put(px_ + dx, 0, pz_ + dz, P("water", liquid_depth=0))
+            put(px_ + dx, -1, pz_ + dz, P("water", liquid_depth=0) if (dx / 3) ** 2 + (dz / 2.2) ** 2 <= 1 else B["dirt"])
+            put(px_ + dx, -2, pz_ + dz, B["dirt"])
+            put(px_ + dx, 1, pz_ + dz, P("waterlily") if rng.random() < 0.15 else AIR)
+log("dale touches", dale_touch)
+
 # ----------------------------------------------------------------- overgrowth on and around the skull
 log("overgrowth")
 AZ = P("azalea_leaves", persistent_bit=True, update_bit=False)
@@ -1568,9 +1768,9 @@ def azalea_tree(x, z):
                     put(x + dx, g0 + h + dy, z + dz, AZF if rng.random() < 0.3 else AZ)
 
 
-cover_cols = np.argwhere((sk_d > 1.76) & (sk_d < 2.3) & INSIDE)
+cover_cols = np.argwhere((sk_d > 2.25) & (sk_d < 2.9) & INSIDE)
 for (x, z) in cover_cols[rng.permutation(len(cover_cols))[: len(cover_cols) // 55]]:
-    if near_track[x, z] or not (1.76 < sk_d[x, z] < 2.3) or front[x, z]:
+    if near_track[x, z] or not (2.25 < sk_d[x, z] < 2.9) or front[x, z]:
         continue  # trees around the seat, never on the skull or in front of it
     tb = int(G[x, gy(S[x, z]), z])
     if tb in (B["grass_block"], B["moss_block"], B["podzol"]) and SLOPE[x, z] < 1.2:
@@ -1616,17 +1816,25 @@ for x in range(C - 48, C + 49):
             put(x, y_, z + 1, AZF if rng.random() < 0.25 else AZ)
 log("overgrowth", grow, "trees on the cliff")
 
-# ----------------------------------------------------------------- garden around the skull
-log("garden")
-GARDEN = (sk_d > 1.03) & (sk_d < 1.74) & ~front & INSIDE & (SLOPE < 1.2)
+# ----------------------------------------------------------------- village on the plateau
+# Cottages with beds and a different job block each (so villagers take professions and trade),
+# a well and bell plaza, fenced crop farms, paths between everything, and small touches.
+log("village")
+GARDEN = (sk_d > 1.03) & (sk_d < 2.1) & ~front & INSIDE & (SLOPE < 1.2)
 for (x, z) in np.argwhere(GARDEN):
     if near_track[x, z]:
         GARDEN[x, z] = False
+OCC = np.zeros((N, N), bool)  # cells already used by a building, farm or plaza
 OAKP, OAKL, COB = P("oak_planks"), P("oak_log", pillar_axis="y"), B["cobblestone"]
+SPRP = B["spruce_planks"]
 PANE = P("glass_pane")
 FLOWERS = [P(f) for f in ("poppy", "cornflower", "dandelion", "allium", "azure_bluet", "oxeye_daisy", "lily_of_the_valley", "red_tulip", "pink_tulip")]
 HEDGE = P("azalea_leaves", persistent_bit=True, update_bit=False)
 HEDGE_F = P("azalea_leaves_flowered", persistent_bit=True, update_bit=False)
+CARD = {"N": "north", "S": "south", "E": "east", "W": "west"}
+BED_DIR = {"S": 0, "W": 1, "N": 2, "E": 3}
+VILLAGERS = []  # spawn points (grid coords) for the placer
+DECOR_LAMPS = []
 
 
 def surface_y(x, z):
@@ -1639,45 +1847,88 @@ def surface_y(x, z):
         if b_ in (AIR, VOID):
             continue
         nm = P.name(b_)
-        if nm in ("short_grass", "fern", "large_fern", "deadbush", "moss_carpet", "snow_layer") or "leaves" in nm or "flower" in nm:
+        if nm in ("short_grass", "fern", "large_fern", "deadbush", "moss_carpet", "snow_layer") or "leaves" in nm or "flower" in nm \
+                or nm in ("poppy", "cornflower", "dandelion", "allium", "azure_bluet", "oxeye_daisy", "lily_of_the_valley", "red_tulip", "pink_tulip"):
             continue
         return y - Y0
     return None
 
 
-def lamp(x, z, h=3):
-    s_ = surface_y(x, z)
-    if s_ is None:
-        return
-    for dy in range(1, h + 1):
-        put(x, s_ + dy, z, B["dark_oak_fence"])
-    put(x, s_ + h + 1, z, LANTERN)
-
-
-def hut(cx, cz, face):
-    """A small villager-style cottage, door toward `face` (E/W/N/S)."""
-    hs = [surface_y(cx + dx, cz + dz) for dx in range(-5, 6) for dz in range(-5, 6)]
-    if any(v is None for v in hs):
-        return False
-    h = int(np.median(hs))
-    if max(hs) - min(hs) > 10:
-        return False  # too uneven for a pad
-    # skip spots that would cut into the skull
-    for dx in range(-5, 6):
-        for dz in range(-5, 6):
-            if sdf_at(cx + dx - C, h + 1 - S0, cz + dz - ZC) < 0.8 or sdf_at(cx + dx - C, h + 6 - S0, cz + dz - ZC) < 0.8:
-                return False
-    # level pad: fill up or cut down to h, grass on top, clear the air above
-    for dx in range(-5, 6):
-        for dz in range(-5, 6):
+def level_pad(cx, cz, hx, hz, h):
+    """Make a flat grass pad (half sizes hx, hz) at rel height h, clearing the air above."""
+    for dx in range(-hx, hx + 1):
+        for dz in range(-hz, hz + 1):
             x, z = cx + dx, cz + dz
             s_ = surface_y(x, z)
+            if s_ is None:
+                s_ = h
             for rel in range(min(s_, h) - 3, h):
                 if get(x, rel, z) in (AIR, VOID):
                     put(x, rel, z, B["dirt"] if rel > h - 3 else B["stone"])
             put(x, h, z, B["grass_block"])
             for rel in range(h + 1, h + 14):
                 put(x, rel, z, AIR)
+
+
+def pad_height(cx, cz, hx, hz):
+    hs = [surface_y(cx + dx, cz + dz) for dx in range(-hx, hx + 1) for dz in range(-hz, hz + 1)]
+    if any(v is None for v in hs) or max(hs) - min(hs) > 10:
+        return None
+    return int(np.median(hs))
+
+
+def clear_of_skull(cx, cz, hx, hz, h, top):
+    for dx in range(-hx, hx + 1, 2):
+        for dz in range(-hz, hz + 1, 2):
+            for dv in (1, top // 2, top):
+                if sdf_at(cx + dx - C, h + dv - S0, cz + dz - ZC) < 0.8:
+                    return False
+    return True
+
+
+def free(cx, cz, hx, hz):
+    x0, x1, z0, z1 = cx - hx, cx + hx + 1, cz - hz, cz + hz + 1
+    if x0 < 2 or z0 < 2 or x1 > N - 2 or z1 > N - 2:
+        return False
+    return GARDEN[x0:x1, z0:z1].mean() > 0.85 and not OCC[x0 - 1:x1 + 1, z0 - 1:z1 + 1].any() \
+        and not near_track[x0:x1, z0:z1].any()
+
+
+def toward_skull(cx, cz):
+    tx, tz = C - cx, ZC - 8 - cz
+    return ("E" if tx > 0 else "W") if abs(tx) > abs(tz) else ("S" if tz > 0 else "N")
+
+
+PATH_TARGETS = []
+
+
+def lay_path(px, pz, tx, tz, steps=60):
+    """Gravel and dirt-path trail from (px, pz) toward (tx, tz), around buildings."""
+    for _ in range(steps):
+        if (px, pz) == (tx, tz) or not (0 <= px < N and 0 <= pz < N):
+            break
+        if not GARDEN[px, pz] and not OCC[px, pz]:
+            break
+        if not OCC[px, pz]:
+            s_ = surface_y(px, pz)
+            if s_ is not None and P.name(int(G[px, gy(s_), pz])) in ("grass_block", "podzol", "moss_block", "coarse_dirt", "dirt"):
+                put(px, s_, pz, B["grass_path"] if (px + pz) % 5 else B["gravel"])
+                if P.name(int(G[px, gy(s_ + 1), pz])) in ("short_grass", "fern", "moss_carpet", "large_fern") or "flower" in P.name(int(G[px, gy(s_ + 1), pz])):
+                    put(px, s_ + 1, pz, AIR)
+        dx, dz = tx - px, tz - pz
+        if abs(dx) > abs(dz):
+            px += 1 if dx > 0 else -1
+        else:
+            pz += 1 if dz > 0 else -1
+
+
+def house(cx, cz, face, job, job2=None):
+    """A villager cottage: cobble floor, log corners, plank walls, glass windows, gable roof,
+    door toward `face`, one bed per villager, the job block, a lantern inside and a few furnishings."""
+    h = pad_height(cx, cz, 5, 5)
+    if h is None or not clear_of_skull(cx, cz, 5, 5, h, 9):
+        return False
+    level_pad(cx, cz, 5, 5, h)
     x0, z0 = cx - 3, cz - 3
     for dx in range(7):
         for dz in range(7):
@@ -1685,15 +1936,13 @@ def hut(cx, cz, face):
     for dy in range(1, 4):
         for dx in range(7):
             for dz in range(7):
-                edge = dx in (0, 6) or dz in (0, 6)
-                if not edge:
+                if not (dx in (0, 6) or dz in (0, 6)):
                     continue
                 corner_ = dx in (0, 6) and dz in (0, 6)
-                b_ = OAKL if corner_ else OAKP
+                b_ = OAKL if corner_ else (SPRP if dy == 3 else OAKP)
                 if dy == 2 and not corner_ and (dx == 3 or dz == 3):
                     b_ = PANE
                 put(x0 + dx, h + dy, z0 + dz, b_)
-    # gable roof along x with overhang, ridge planks, gable walls
     for k in range(4):
         for dx in range(-1, 8):
             put(x0 + dx, h + 4 + k, z0 - 1 + k, stairs("spruce_stairs", "S"))
@@ -1704,93 +1953,195 @@ def hut(cx, cz, face):
     for dx in range(-1, 8):
         put(x0 + dx, h + 7, z0 + 3, P("spruce_slab", **{"minecraft:vertical_half": "bottom"}))
     for dx in range(1, 6):
-        put(x0 + dx, h + 4, z0 + 3, OAKP)  # beam
-    # door in the middle of the side facing `face`, with lanterns on posts either side
+        put(x0 + dx, h + 4, z0 + 3, SPRP)
     ddx, ddz = DIRS[face]
     door = (cx + ddx * 3, cz + ddz * 3)
     card = {"E": "west", "W": "east", "N": "south", "S": "north"}[face]
     put(door[0], h + 1, door[1], P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=False, **{"minecraft:cardinal_direction": card}))
     put(door[0], h + 2, door[1], P("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=True, **{"minecraft:cardinal_direction": card}))
-    lx_, lz_ = -ddz, ddx
-    for s in (-2, 2):
-        px, pz = door[0] + ddx + lx_ * s, door[1] + ddz + lz_ * s
-        put(px, h + 1, pz, B["dark_oak_fence"])
-        put(px, h + 2, pz, LANTERN)
-    # inside: a lantern hanging from the beam, a bed-roll, a table and a barrel
+    put(door[0] + ddx, h, door[1] + ddz, stairs("stone_stairs", OPP[face]))  # door step
+    # inside, opposite the door: beds along the back wall, head against the wall
+    bx, bz = -ddx, -ddz  # toward the back
+    lx_, lz_ = -ddz, ddx  # sideways
+    for s in ((-1, 1) if job2 else (-1,)):
+        hx_, hz_ = cx + bx * 2 + lx_ * s, cz + bz * 2 + lz_ * s
+        fx_, fz_ = cx + bx * 1 + lx_ * s, cz + bz * 1 + lz_ * s
+        bed_dir = BED_DIR[OPP[face]]  # head points to the back wall
+        put(fx_, h + 1, fz_, P("bed", direction=bed_dir, head_piece_bit=False, occupied_bit=False))
+        put(hx_, h + 1, hz_, P("bed", direction=bed_dir, head_piece_bit=True, occupied_bit=False))
+        VILLAGERS.append((cx + lx_ * s, h + 1, cz + lz_ * s))
+    # job blocks in the front corners, a lantern hanging from the beam, a chest and a flower pot
+    put(cx + ddx * 2 + lx_ * 2, h + 1, cz + ddz * 2 + lz_ * 2, job)
+    if job2:
+        put(cx + ddx * 2 - lx_ * 2, h + 1, cz + ddz * 2 - lz_ * 2, job2)
+    else:
+        put(cx + ddx * 2 - lx_ * 2, h + 1, cz + ddz * 2 - lz_ * 2, chest(CARD[OPP[face]]))
+    put(cx + bx * 2 + lx_ * 2, h + 1, cz + bz * 2 + lz_ * 2, P("flower_pot", update_bit=False))
     put(cx, h + 3, cz, LANTERN_HANG)
-    put(x0 + 1, h + 1, z0 + 1, P("crafting_table"))
-    put(x0 + 5, h + 1, z0 + 1, barrel())
-    put(x0 + 1, h + 1, z0 + 5, P("red_carpet"))
-    put(x0 + 2, h + 1, z0 + 5, P("red_carpet"))
-    put(x0 + 5, h + 1, z0 + 5, P("flower_pot", update_bit=False))
-    # a gravel path from the door toward the skull
-    px, pz = door[0] + ddx, door[1] + ddz
-    for _ in range(40):
-        if not (0 <= px < N and 0 <= pz < N) or sk_d[px, pz] < 1.03 or front[px, pz]:
-            break
-        s_ = surface_y(px, pz)
-        if s_ is not None and P.name(int(G[px, gy(s_), pz])) in ("grass_block", "podzol", "moss_block", "coarse_dirt", "dirt"):
-            put(px, s_, pz, B["grass_path"])
-            if get(px, s_ + 1, pz) != AIR and P.name(int(G[px, gy(s_ + 1), pz])) in ("short_grass", "fern", "moss_carpet"):
-                put(px, s_ + 1, pz, AIR)
-        tx, tz = C - px, ZC - 8 - pz
-        if abs(tx) > abs(tz):
-            px += 1 if tx > 0 else -1
-        else:
-            pz += 1 if tz > 0 else -1
-    HUTS.append((cx, cz, h))
+    # outside: a barrel with a lantern on it by the door, flowers under the windows
+    bxo, bzo = door[0] + ddx + lx_ * 2, door[1] + ddz + lz_ * 2
+    put(bxo, h + 1, bzo, barrel())
+    put(bxo, h + 2, bzo, LANTERN)
+    DECOR_LAMPS.append((bxo, bzo))
+    for dx in range(-4, 5):
+        for dz in range(-4, 5):
+            if max(abs(dx), abs(dz)) == 4 and rng.random() < 0.3 and (cx + dx, cz + dz) != (door[0] + ddx, door[1] + ddz):
+                put(cx + dx, h + 1, cz + dz, FLOWERS[int(rng.integers(len(FLOWERS)))])
+    OCC[cx - 5:cx + 6, cz - 5:cz + 6] = True
+    PATH_TARGETS.append((door[0] + ddx * 2, door[1] + ddz * 2))
     return True
 
 
-HUTS = []
+def farm(cx, cz, along_x):
+    """A 9x9 fenced crop field with a water channel down the middle, composters and hay."""
+    h = pad_height(cx, cz, 5, 5)
+    if h is None or not clear_of_skull(cx, cz, 5, 5, h, 3):
+        return False
+    level_pad(cx, cz, 5, 5, h)
+    crop = [P("wheat", growth=7), P("carrots", growth=7), P("potatoes", growth=7), P("beetroot", growth=7)][len(FARMS) % 4]
+    for dx in range(-4, 5):
+        for dz in range(-4, 5):
+            x, z = cx + dx, cz + dz
+            mid = (dz == 0) if along_x else (dx == 0)
+            if mid:
+                put(x, h, z, P("water", liquid_depth=0))
+                put(x, h - 1, z, B["dirt"])
+                if (dx if along_x else dz) in (-4, 4):
+                    put(x, h, z, OAKL)
+            else:
+                put(x, h, z, P("farmland", moisturized_amount=7))
+                put(x, h + 1, z, crop)
+    for dx in range(-5, 6):
+        for dz in range(-5, 6):
+            if max(abs(dx), abs(dz)) == 5:
+                put(cx + dx, h, cz + dz, OAKL if (dx in (-5, 5) and dz in (-5, 5)) else B["coarse_dirt"])
+                put(cx + dx, h + 1, cz + dz, B["spruce_fence"])
+    # a gate on the side facing the skull, composter and hay outside
+    face = toward_skull(cx, cz)
+    gdx, gdz = DIRS[face]
+    put(cx + gdx * 5, h + 1, cz + gdz * 5, P("spruce_fence_gate", in_wall_bit=False, open_bit=False,
+                                              **{"minecraft:cardinal_direction": "north" if face in ("N", "S") else "east"}))
+    lx_, lz_ = -gdz, gdx
+    put(cx + gdx * 6 + lx_ * 2, h + 1, cz + gdz * 6 + lz_ * 2, P("composter", composter_fill_level=3))
+    put(cx + gdx * 6 - lx_ * 2, h + 1, cz + gdz * 6 - lz_ * 2, HAY)
+    put(cx + gdx * 6 - lx_ * 3, h + 1, cz + gdz * 6 - lz_ * 3, HAY)
+    put(cx + gdx * 6 - lx_ * 2, h + 2, cz + gdz * 6 - lz_ * 2, HAY)
+    OCC[cx - 6:cx + 7, cz - 6:cz + 7] = True
+    PATH_TARGETS.append((cx + gdx * 7, cz + gdz * 7))
+    FARMS.append((cx, cz, h))
+    return True
+
+
+def plaza(cx, cz):
+    """A cobblestone well with a roof and a bell, on a gravel square with benches."""
+    h = pad_height(cx, cz, 4, 4)
+    if h is None or not clear_of_skull(cx, cz, 4, 4, h, 6):
+        return False
+    level_pad(cx, cz, 4, 4, h)
+    for dx in range(-4, 5):
+        for dz in range(-4, 5):
+            put(cx + dx, h, cz + dz, B["gravel"] if (dx + dz) % 3 else B["cobblestone"])
+    for dx in range(-1, 2):
+        for dz in range(-1, 2):
+            if dx == 0 and dz == 0:
+                put(cx, h, cz, P("water", liquid_depth=0))
+                put(cx, h - 1, cz, P("water", liquid_depth=0))
+                put(cx, h - 2, cz, COB)
+            else:
+                put(cx + dx, h, cz + dz, COB)
+                put(cx + dx, h + 1, cz + dz, COB if (dx == 0 or dz == 0) else B["cobblestone"])
+    for (dx, dz) in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        put(cx + dx, h + 2, cz + dz, B["spruce_fence"])
+        put(cx + dx, h + 3, cz + dz, B["spruce_fence"])
+    for dx in range(-2, 3):
+        for dz in range(-2, 3):
+            put(cx + dx, h + 4, cz + dz, P("spruce_slab", **{"minecraft:vertical_half": "bottom"}) if max(abs(dx), abs(dz)) == 2 else SPRP)
+    put(cx, h + 3, cz, P("bell", attachment="hanging", direction=0, toggle_bit=False))
+    for (dx, dz, d_) in ((-3, 3, "E"), (3, 3, "W"), (-3, -3, "E"), (3, -3, "W")):
+        put(cx + dx, h + 1, cz + dz, stairs("spruce_stairs", d_))
+    for (dx, dz) in ((4, 4), (-4, -4)):
+        put(cx + dx, h + 1, cz + dz, B["spruce_fence"])
+        put(cx + dx, h + 2, cz + dz, LANTERN)
+        DECOR_LAMPS.append((cx + dx, cz + dz))
+    OCC[cx - 4:cx + 5, cz - 4:cz + 5] = True
+    PLAZA.append((cx, cz, h))
+    return True
+
+
+FARMS, PLAZA, HUTS = [], [], []
+JOBS = [
+    (P("composter", composter_fill_level=0), None),
+    (P("lectern", powered_bit=False, **{"minecraft:cardinal_direction": "south"}), None),
+    (P("smithing_table"), P("grindstone", attachment="standing", direction=0)),
+    (P("blast_furnace", **{"minecraft:cardinal_direction": "south"}), P("stonecutter_block", **{"minecraft:cardinal_direction": "south"})),
+    (P("smoker", **{"minecraft:cardinal_direction": "south"}), barrel()),
+    (P("cartography_table"), P("fletching_table")),
+    (P("brewing_stand", brewing_stand_slot_a_bit=False, brewing_stand_slot_b_bit=False, brewing_stand_slot_c_bit=False), P("cauldron", cauldron_liquid="water", fill_level=0)),
+    (P("loom", direction=0), None),
+]
 cands = []
-for (cx, cz) in np.argwhere(GARDEN & (sk_d > 1.12) & (sk_d < 1.72)):
-    if cx % 2 or cz % 2 or not (8 <= cx < N - 8 and 8 <= cz < N - 8):
+for (cx, cz) in np.argwhere(GARDEN & (sk_d > 1.1) & (sk_d < 1.98)):
+    if cx % 2 or cz % 2:
         continue
-    win = S[cx - 5:cx + 6, cz - 5:cz + 6]
-    if GARDEN[cx - 4:cx + 5, cz - 4:cz + 5].mean() < 0.9 or near_track[cx - 5:cx + 6, cz - 5:cz + 6].any():
-        continue
+    win = S[max(0, cx - 5):cx + 6, max(0, cz - 5):cz + 6]
     cands.append((int(win.max() - win.min()), rng.random(), int(cx), int(cz)))
 cands.sort()
+# the plaza goes on the flattest spot to one side of the skull, then farms, then the cottages
 for spread, _, cx, cz in cands:
-    if len(HUTS) >= 4 or spread > 9:
+    if spread <= 6 and free(cx, cz, 4, 4) and abs(cx - C) > 25 and plaza(cx, cz):
         break
-    if any(abs(cx - hx) < 13 and abs(cz - hz) < 13 for hx, hz, _ in HUTS):
-        continue
-    tx, tz = C - cx, ZC - 8 - cz
-    face = ("E" if tx > 0 else "W") if abs(tx) > abs(tz) else ("S" if tz > 0 else "N")
-    hut(cx, cz, face)
-log("huts", len(HUTS))
-# flower beds, hedges and lamp posts on the garden ground
+for spread, _, cx, cz in cands:
+    if len(FARMS) >= 3:
+        break
+    if spread <= 6 and free(cx, cz, 6, 6) and (not PLAZA or math.hypot(cx - PLAZA[0][0], cz - PLAZA[0][1]) > 14):
+        farm(cx, cz, along_x=(len(FARMS) % 2 == 0))
+for spread, _, cx, cz in cands:
+    if len(HUTS) >= len(JOBS):
+        break
+    if spread <= 9 and free(cx, cz, 5, 5):
+        job, job2 = JOBS[len(HUTS)]
+        if house(cx, cz, toward_skull(cx, cz), job, job2):
+            HUTS.append((cx, cz, 0))
+log("village:", len(HUTS), "cottages,", len(FARMS), "farms,", len(PLAZA), "plaza,", len(VILLAGERS), "beds")
+# paths from every door and gate to the plaza (or toward the skull if there's no plaza)
+hub = (PLAZA[0][0], PLAZA[0][1]) if PLAZA else (C, ZC - 8)
+for (px, pz) in PATH_TARGETS:
+    lay_path(px, pz, hub[0], hub[1], steps=120)
+# small touches on the open garden ground: flower beds, hedges, berry bushes, beehives, a few
+# benches and log piles; no lamp posts (hidden light keeps the ground lit)
 bed_n = fbm((N, N), 5, 2, 95)
-lamps = 0
-for (x, z) in np.argwhere(GARDEN):
-    if any(abs(x - hx) <= 6 and abs(z - hz) <= 6 for hx, hz, _ in HUTS):
-        continue
+touches = 0
+for (x, z) in np.argwhere(GARDEN & ~OCC):
     s_ = surface_y(x, z)
-    if s_ is None:
+    if s_ is None or P.name(int(G[x, gy(s_), z])) not in ("grass_block", "podzol", "moss_block"):
         continue
-    top_b = P.name(int(G[x, gy(s_), z]))
-    if top_b not in ("grass_block", "podzol", "moss_block"):
+    if get(x, s_ + 1, z) != AIR and P.name(int(G[x, gy(s_ + 1), z])) not in ("short_grass", "fern", "moss_carpet"):
         continue
-    above = get(x, s_ + 1, z)
-    if above not in (AIR,) and P.name(int(G[x, gy(s_ + 1), z])) not in ("short_grass", "fern", "moss_carpet"):
-        continue
-    if x % 7 == 0 and z % 7 == (x // 7) % 2 * 3:
-        lamp(x, z)
-        lamps += 1
-    elif bed_n[x, z] > 0.62:
+    r_ = rng.random()
+    if bed_n[x, z] > 0.64:
         put(x, s_ + 1, z, FLOWERS[int(rng.integers(len(FLOWERS)))])
-    elif 0.56 < bed_n[x, z] <= 0.6:
-        put(x, s_ + 1, z, HEDGE_F if rng.random() < 0.3 else HEDGE)
-log("garden lamps", lamps)
+    elif 0.58 < bed_n[x, z] <= 0.62:
+        put(x, s_ + 1, z, HEDGE_F if r_ < 0.3 else HEDGE)
+    elif r_ < 0.004:
+        put(x, s_ + 1, z, P("sweet_berry_bush", growth=3))
+    elif r_ < 0.0055:
+        put(x, s_ + 1, z, P("beehive", direction=int(rng.integers(4)), honey_level=0))
+    elif r_ < 0.0065:
+        put(x, s_ + 1, z, stairs("spruce_stairs", "N"))
+    elif r_ < 0.0072:
+        put(x, s_ + 1, z, LOG["x"])
+        put(x + 1, s_ + 1, z, LOG["x"])
+    else:
+        continue
+    touches += 1
+log("village touches", touches)
 
 # ----------------------------------------------------------------- lighting
 # Light every indoor spot a monster could spawn on (block light 0 with no sky above):
 # simulate block light, then set glowing blocks into the floor at the dark spots until none are left.
 log("lighting")
 LIGHT_OF = {**{f"light_block_{k}": k for k in range(16)}, "lantern": 15, "soul_lantern": 10, "glowstone": 15, "shroomlight": 15, "sea_lantern": 15,
-            "campfire": 15, "ochre_froglight": 15, "pearlescent_froglight": 15, "verdant_froglight": 15}
+            "campfire": 15, "white_candle": 12, "ender_chest": 7, "ochre_froglight": 15, "pearlescent_froglight": 15, "verdant_froglight": 15}
 SEE_THROUGH = ("air", "structure_void", "light_block", "azalea_leaves", "carpet", "fence", "rail", "lantern", "chain", "iron_bars", "glass", "leaves",
                "web", "short_grass", "fern", "deadbush", "snow_layer", "button", "chest", "enchanting_table", "campfire",
                "moss_carpet", "candle", "sapling", "flower")
@@ -1856,6 +2207,7 @@ def simulate():
 
 
 fixes = 0
+HIDDEN_LIGHT = P("light_block_14")
 empty_tab = light_tables()[4]
 for rnd in range(24):
     dark, _ = simulate()
@@ -1874,10 +2226,10 @@ for rnd in range(24):
                 if P.name(int(G[wx + dx, y + 1, wz + dz])) not in ("air", "structure_void"):
                     G[wx + dx, y + 1, wz + dz] = B["shroomlight"]
                     break
-        elif CARE_OUT[x, y, z] and not CARE[x, y, z] and all(G[wx, y + k, wz] in (AIR, VOID) or empty_tab[G[wx, y + k, wz]] for k in range(3)):
-            G[wx, y, wz] = B["dark_oak_fence"]
-            G[wx, y + 1, wz] = B["dark_oak_fence"]
-            G[wx, y + 2, wz] = LANTERN
+        elif CARE_OUT[x, y, z] and not CARE[x, y, z]:
+            # outdoors: an invisible light block one block above the ground (no lamp-post clutter)
+            ty = y + 1 if G[wx, y + 1, wz] in (AIR, VOID) else y
+            G[wx, ty, wz] = HIDDEN_LIGHT
         else:
             G[wx, y - 1, wz] = FROG
         placed_pts.append((x, y, z))
@@ -1928,7 +2280,7 @@ manifest = {"size": [N, H, N], "center": [C, Y0, C], "tiles": tiles, "hang": HAN
 json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1)
 np.save(os.path.join(out, "grid.npy"), G)
 json.dump({"palette": [[n, s] for n, s in P.entries]}, open(os.path.join(out, "palette.json"), "w"))
-json.dump({"power": [[track_cells[i]["x"], track_cells[i]["y"] - 1 + Y0, track_cells[i]["z"]] for i in power_cells], "cells": track_cells, "start": [START[0], 1, START[1]], "end": [cells[-1][0], F1_REL, cells[-1][1]]}, open(os.path.join(out, "track.json"), "w"))
+json.dump({"villagers": [[int(a_), int(b_) + Y0, int(c_)] for a_, b_, c_ in VILLAGERS], "power": [[track_cells[i]["x"], track_cells[i]["y"] - 1 + Y0, track_cells[i]["z"]] for i in power_cells], "cells": track_cells, "start": [START[0], 1, START[1]], "end": [cells[-1][0], F1_REL, cells[-1][1]]}, open(os.path.join(out, "track.json"), "w"))
 info = {
     "S0": S0, "ZC": ZC, "F": [F1, F2, F3], "STW": STW, "C": C, "Y0": Y0,
     "peaks": PEAKS, "track_len": n, "kinds": {k: sum(1 for c in track_cells if c["kind"] == k) for k in ("tunnel", "ledge", "skull")},

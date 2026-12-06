@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = [1, 4, 0]
+VERSION = [1, 5, 0]
 work, rel = sys.argv[1], sys.argv[2]
 gen_out = os.path.join(work, "gen")
 subprocess.run([sys.executable, os.path.join(HERE, "gen.py"), gen_out], check=True)
@@ -23,6 +23,7 @@ man = json.load(open(os.path.join(gen_out, "manifest.json")))
 track = json.load(open(os.path.join(gen_out, "track.json")))
 man["start"] = track["start"]
 man["power"] = track["power"]
+man["villagers"] = track["villagers"]
 with open(os.path.join(pack, "scripts", "manifest.js"), "w") as f:
     f.write("export const MANIFEST = " + json.dumps(man) + ";\n")
 v = ".".join(map(str, VERSION))
