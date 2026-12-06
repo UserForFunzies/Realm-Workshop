@@ -1,7 +1,7 @@
 // Workshop dev tools: only used on the sandbox server, never shipped to the Realm.
 // Console: scriptevent ws:<command> <args>. Results are logged as lines starting with "WS|".
 import { system, world } from "@minecraft/server";
-import { SAMPLES, START, TRACK } from "./testdata.js";
+import { SAMPLES, SPOTS, START, TRACK } from "./testdata.js";
 
 const out = (...parts) => console.log(["WS", ...parts].join("|"));
 const ov = () => world.getDimension("overworld");
@@ -120,6 +120,37 @@ async function check() {
   out("CHECK", "done");
 }
 
+// Light test: every sampled indoor spot must have block light of at least 1 (no monster spawns).
+async function light() {
+  const dim = ov();
+  const T = 64;
+  const groups = new Map();
+  for (const s of SPOTS) {
+    const k = `${Math.floor(s[0] / T)},${Math.floor(s[2] / T)}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  let ok = 0, dark = 0, min = 99;
+  const hist = new Map();
+  for (const [k, list] of groups) {
+    const [gx, gz] = k.split(",").map(Number);
+    await withArea("ws_light", gx * T, gz * T, gx * T + T - 1, gz * T + T - 1, async () => {
+      for (const [x, y, z] of list) {
+        const l = dim.getLightLevel({ x, y, z });
+        hist.set(l, (hist.get(l) ?? 0) + 1);
+        min = Math.min(min, l);
+        if (l >= 1) ok++;
+        else {
+          dark++;
+          if (dark <= 10) out("DARK", x, y, z);
+        }
+      }
+    });
+  }
+  out("LIGHT", `ok=${ok}`, `dark=${dark}`, `min=${min}`, JSON.stringify([...hist].sort((a, b) => a[0] - b[0])));
+  out("LIGHT", "done");
+}
+
 // Ride test: an empty minecart is launched from the base station and followed until it stops.
 async function cart(maxSeconds) {
   const dim = ov();
@@ -154,7 +185,7 @@ async function cart(maxSeconds) {
         if (i !== undefined) break;
       }
       if (i !== undefined && i > best) best = i;
-      if (s % 20 === 0 || s < 0) out("CART", `t=${s / 2}s`, `at ${fx} ${fy} ${fz}`, `track ${i ?? "off"}`, `best ${best}/${TRACK.length - 1}`);
+      if (s % 10 === 0) out("CART", `t=${s / 2}s`, `at ${fx} ${fy} ${fz}`, `track ${i ?? "off"}`, `best ${best}/${TRACK.length - 1}`);
       if (best >= TRACK.length - 2) {
         out("CART", "ARRIVED", `t=${s / 2}s`);
         break;
@@ -187,6 +218,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     if (cmd === "ping") out("PONG", world.getDefaultSpawnLocation().x, world.getDefaultSpawnLocation().y, world.getDefaultSpawnLocation().z);
     else if (cmd === "scan") await scan(a[0], a[1], a[2], a[3]);
     else if (cmd === "check") await check();
+    else if (cmd === "light") await light();
     else if (cmd === "setblock") {
       const [x, y, z] = a;
       const id = e.message.trim().split(/\s+/)[3];

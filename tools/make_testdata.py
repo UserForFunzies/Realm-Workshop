@@ -12,6 +12,9 @@ pick = np.concatenate([solid[rng.choice(len(solid), 2500, replace=False)], air[r
 samples = [[int(x) - C + CX, int(y) - Y0 + GY, int(z) - C + CZ, pal[G[x, y, z]][0]] for x, y, z in pick]
 cells = [[c["x"] - C + CX, c["y"] + GY, c["z"] - C + CZ] for c in t["cells"]]
 start = [t["start"][0] - C + CX, t["start"][1] + GY, t["start"][2] - C + CZ]
+spots_all = json.load(open(os.path.join(o, "spots.json")))
+pick_s = rng.choice(len(spots_all), min(4000, len(spots_all)), replace=False)
+spots = [[spots_all[i][0] - C + CX, spots_all[i][1] - Y0 + GY, spots_all[i][2] - C + CZ] for i in pick_s]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dev", "WorkshopDev_BP", "scripts", "testdata.js")
-open(out, "w").write(f"export const SAMPLES={json.dumps(samples)};\nexport const TRACK={json.dumps(cells)};\nexport const START={json.dumps(start)};\n")
-print("start", start, "end", cells[-1], "cells", len(cells))
+open(out, "w").write(f"export const SAMPLES={json.dumps(samples)};\nexport const TRACK={json.dumps(cells)};\nexport const START={json.dumps(start)};\nexport const SPOTS={json.dumps(spots)};\n")
+print("start", start, "end", cells[-1], "cells", len(cells), "spots", len(spots_all))

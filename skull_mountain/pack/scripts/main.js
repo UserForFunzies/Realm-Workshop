@@ -39,6 +39,39 @@ async function place(player, dim, cx, groundY, cz, rot) {
   const ox = cx - c, oz = cz - c, oy = groundY - y0;
   const tm = world.tickingAreaManager;
   say(player, `placing ${MANIFEST.tiles.length} pieces at ${cx} ${groundY} ${cz}, turned ${rot}`);
+  // If this build is already here, switch its track power off a block at a time first.
+  // (Overwriting a whole powered track in one go can crash the server.)
+  const pts = MANIFEST.power.map(([px, py, pz]) => {
+    const [qx, qz] = turn(px, pz, rot, n);
+    return { x: ox + qx, y: oy + py, z: oz + qz };
+  });
+  let removed = 0;
+  if (pts.length) {
+    const xs = pts.map((p) => p.x), zs = pts.map((p) => p.z);
+    const area = `skullmtn_power_${system.currentTick}`;
+    await tm.createTickingArea(area, {
+      dimension: dim,
+      from: { x: Math.min(...xs), y: oy, z: Math.min(...zs) },
+      to: { x: Math.max(...xs), y: oy, z: Math.max(...zs) },
+    });
+    try {
+      for (const at of pts) {
+        const b = dim.getBlock(at);
+        if (b?.typeId === "minecraft:redstone_block") {
+          b.setType("minecraft:stone");
+          removed++;
+          await system.waitTicks(1);
+        }
+      }
+    } finally {
+      tm.removeTickingArea(area);
+    }
+    await system.waitTicks(2);
+  }
+  if (removed) {
+    say(player, `switched off ${removed} old track power blocks`);
+    await system.waitTicks(20);
+  }
   let done = 0;
   for (const t of MANIFEST.tiles) {
     const [tx, tz] = tileOrigin(t, rot, n);
@@ -55,6 +88,22 @@ async function place(player, dim, cx, groundY, cz, rot) {
     }
     done++;
     if (done % 10 === 0 || done === MANIFEST.tiles.length) say(player, `${done}/${MANIFEST.tiles.length}`);
+    await system.waitTicks(2);
+  }
+  // pieces with hanging lanterns in their top layer go down again now that the piece above exists
+  for (const t of MANIFEST.tiles.filter((t) => t.redo)) {
+    const [tx, tz] = tileOrigin(t, rot, n);
+    const sx2 = rot === 90 || rot === 270 ? t.sz : t.sx;
+    const sz2 = rot === 90 || rot === 270 ? t.sx : t.sz;
+    const loc = { x: ox + tx, y: oy + t.dy, z: oz + tz };
+    const id = "skullmtn_redo";
+    if (tm.hasTickingArea(id)) tm.removeTickingArea(id);
+    await tm.createTickingArea(id, { dimension: dim, from: loc, to: { x: loc.x + sx2 - 1, y: loc.y, z: loc.z + sz2 - 1 } });
+    try {
+      world.structureManager.place(t.id, dim, loc, { rotation: ROT[rot], includeEntities: false });
+    } finally {
+      tm.removeTickingArea(id);
+    }
     await system.waitTicks(2);
   }
   const [sx, sz] = turn(MANIFEST.start[0], MANIFEST.start[2], rot, n);

@@ -21,7 +21,9 @@ N, H, _ = G.shape
 Y0, C = info["Y0"], info["C"]
 
 COL = {
-    "air": (0, 0, 0), "structure_void": (0, 0, 0),
+    "air": (0, 0, 0), "structure_void": (0, 0, 0), **{f"light_block_{k}": (0, 0, 0) for k in range(16)},
+    "smooth_quartz": (236, 230, 223), "diorite": (190, 189, 190), "polished_deepslate": (72, 72, 74), "azalea_leaves": (90, 125, 40),
+    "azalea_leaves_flowered": (120, 120, 80), "oak_log": (110, 85, 50),
     "stone": (125, 125, 125), "andesite": (136, 136, 137), "tuff": (108, 109, 102), "cobblestone": (122, 122, 122),
     "mossy_cobblestone": (100, 120, 90), "gravel": (131, 127, 126), "dirt": (134, 96, 67), "coarse_dirt": (119, 85, 59),
     "grass_block": (95, 148, 60), "podzol": (91, 63, 24), "moss_block": (89, 110, 45), "snow": (245, 250, 250),
@@ -48,7 +50,7 @@ missing = sorted({n for n in names if n not in COL})
 if missing:
     print("no colour for", missing)
 LUT = np.array([COL.get(n, (255, 0, 255)) for n in names], dtype=np.float32)
-SOLIDISH = np.array([n not in ("air", "structure_void") for n in names])
+SOLIDISH = np.array([n not in ("air", "structure_void") and not n.startswith("light_block") for n in names])
 
 # ---------- top-down map with hillshade
 filled = SOLIDISH[G]  # [x, y, z]
