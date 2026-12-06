@@ -167,7 +167,7 @@ RF_EFF = RF - 6 - 20 * edge_n
 _t = np.clip((RF_EFF - R) / 55, 0, 1)
 FADE = _t * _t * (3 - 2 * _t)  # smooth: the outer slopes ease down to the ground over ~55 blocks
 S = S * FADE
-S = np.minimum(S, np.maximum(0, RF_EFF - R) * 0.6)  # never a step at the very edge
+S = np.minimum(S, np.maximum(0, RF_EFF - R) * 2.5)  # never a tall step at the very edge
 MASS = np.maximum(core, ring) * FADE
 
 # --- road: from the south edge through the pass to the foot of the central mountain
@@ -203,9 +203,20 @@ sk_d = np.hypot((X - C) / 30.0, (Z - (ZC - 8)) / 34.0)
 summit_n = fbm((N, N), 10, 3, 74)
 # the summit is cut down to a rocky seat for the skull; the back of the head rests in a low crest
 tier_edge = 1.38 + (summit_n - 0.5) * 0.12
-seat = S0 + 4 + np.where(sk_d > tier_edge, 4, 0) + (summit_n > 0.7) * 1  # two flat garden ledges
-seat = seat + np.clip(sk_d - 1.75, 0, None) * 40 + np.clip(-(Z - ZC) - 30, 0, 30) * np.clip(sk_d - 1.6, 0, 1) * 0.8  # rock rim
-S = np.minimum(S, np.where(sk_d < 2.2, seat, 1e9))
+# The skull sits in a notch in the mountain: a flat plateau (two garden ledges) around its base,
+# the hillside rising behind it so the back of the head is buried, and rock rising around the rim.
+plateau = S0 + 12 + np.where(sk_d > tier_edge, 1, 0)  # level with the mouth floor: the jaw is buried
+rim = S0 + 8 + np.clip(sk_d - 1.85, 0, None) * 60 + (summit_n - 0.5) * 6
+back_r = ridged((N, N), 12, 3, 76)
+back = S0 + 4 + np.clip((ZC - 2) - Z, 0, None) * 1.45 + (back_r - 0.5) * 10
+target = np.maximum(np.maximum(plateau, rim), np.where(Z < ZC - 2, back, 0))
+S = np.where(sk_d < 3.2, np.minimum(S, target), S)
+PLATEAU = (sk_d < 1.85) & ~((Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)) & (Z >= ZC - 2)
+S = np.where(PLATEAU, np.maximum(S, plateau), S)  # fill any low spots so the plateau is solid
+# below the plateau's edge the mountain falls away as a steep, rocky shoulder instead of a sheer column
+shoulder = plateau - np.clip(sk_d - 1.85, 0, None) * 75 - np.clip(sk_d - 1.85, 0, None) ** 2 * 40 + (back_r - 0.5) * 10
+_fr = (Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)
+S = np.where((sk_d < 4.5) & ~_fr, np.maximum(S, shoulder), S)
 SEAT = sk_d < 1.0
 # in front of the face the mountain falls away: a gorge that widens and drops toward the south
 front = (Z - ZC > 22) & (np.abs(X - C) < 22 + (Z - ZC - 22) * 0.9)
@@ -295,15 +306,15 @@ big_xy = fbm((N, H), 12, 3, 84)
 uc = 0
 for x in range(C - 46, C + 47):
     u = x - C
-    for rel in range(S0 - 60, S0 + 2):
+    for rel in range(S0 - 45, S0 + 2):
         depth = S0 + 2 - rel
         y = gy(rel)
-        lean = min(12, depth * 0.2) + (big_xy[x, y] - 0.5) * 10 + (n_xy[x, y] - 0.5) * 4
+        lean = min(8, depth * 0.15) + (big_xy[x, y] - 0.5) * 8 + (n_xy[x, y] - 0.5) * 3
         half_w = 20 + depth * 0.3 + (n_zy[(x * 7) % N, y] - 0.5) * 10
         if abs(u) >= half_w:
             continue
-        z0 = ZC + int(round(22 - lean))
-        for z in range(max(z0, ZC + 8), ZC + 75):
+        z0 = ZC + int(round(30 - lean))
+        for z in range(max(z0, ZC + 20), ZC + 75):
             if G[x, y, z] not in (AIR, VOID):
                 G[x, y, z] = AIR
                 uc += 1
@@ -319,7 +330,11 @@ for _ in range(400):
     sz = ZC + int(rng.integers(24, 92))
     if not (0 <= sx < N and 0 <= sz < N) or not INSIDE[sx, sz] or road_d[sx, sz] < 12 or camp_d[sx, sz] < 24:
         continue
-    base = ground_y0 = int(S[sx, sz])
+    colm = G[sx, :, sz]
+    nzs = np.nonzero((colm != AIR) & (colm != VOID))[0]
+    if not len(nzs):
+        continue
+    base = int(nzs.max()) - Y0  # the real ground under the spire
     lane = abs(sx - C) < 20
     top_lim = S0 - 16 if lane else S0 + 4
     hgt = int(rng.integers(18, 52))
@@ -367,14 +382,22 @@ for x in range(1, N - 1):
     side = (G[x - 1] == AIR) | (G[x + 1] == AIR)
     exposed = solid_ & (air_nb | side) & is_rock[col]
     zone = core_zone[x][None, :] & (yy[:, None] > Y0 + 20)
-    pits = exposed & zone & (n3 > 0.6)
+    pits = exposed & zone & (n3 > 0.56)
     col[pits] = AIR
-    knobs = (col == AIR) & zone & (n3 < 0.36) & (np.roll(solid_, 1, axis=1) | np.roll(solid_, -1, axis=1) | side)
+    knobs = (col == AIR) & zone & (n3 < 0.4) & (np.roll(solid_, 1, axis=1) | np.roll(solid_, -1, axis=1) | side)
     knobs &= ~((yy[:, None] - Y0) > (S[x][None, :] + 3))
     pick = ((n3 * 97).astype(int)) % len(ROCKS)
     col[knobs] = ROCKS[pick[knobs]]
     G[x] = col
 log("crags done")
+# nothing may float: drop any piece of rock that isn't connected to the ground
+from scipy import ndimage as _nd
+_solid = (G != AIR) & (G != VOID)
+_lab, _n = _nd.label(_solid)
+_keep = np.unique(_lab[:, :2, :])
+_float = _solid & ~np.isin(_lab, _keep)
+G[_float] = AIR
+log("removed floating rock:", int(_float.sum()), "blocks")
 
 # ----------------------------------------------------------------- the skull
 log("skull")
@@ -1721,11 +1744,11 @@ def hut(cx, cz, face):
 
 HUTS = []
 cands = []
-for (cx, cz) in np.argwhere(GARDEN & (sk_d > 1.15) & (sk_d < 1.62)):
+for (cx, cz) in np.argwhere(GARDEN & (sk_d > 1.12) & (sk_d < 1.72)):
     if cx % 2 or cz % 2 or not (8 <= cx < N - 8 and 8 <= cz < N - 8):
         continue
     win = S[cx - 5:cx + 6, cz - 5:cz + 6]
-    if not GARDEN[cx - 4:cx + 5, cz - 4:cz + 5].all() or near_track[cx - 8:cx + 9, cz - 8:cz + 9].any():
+    if GARDEN[cx - 4:cx + 5, cz - 4:cz + 5].mean() < 0.9 or near_track[cx - 5:cx + 6, cz - 5:cz + 6].any():
         continue
     cands.append((int(win.max() - win.min()), rng.random(), int(cx), int(cz)))
 cands.sort()

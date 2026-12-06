@@ -1,17 +1,17 @@
 # Skull Mountain (test build)
 
-A ring of eight snowy peaks around a tall dark central mountain. A giant white skull is perched on the
-summit, with deep dark eye sockets, scowling brows, cheekbone arches, sutures and fangs. Below the mouth the
-mountain falls away in a sheer, overhung, craggy drop with rock spires. A lit garden ledge with four cottages
-rings the skull. A road runs through a gap in the ring to a base camp, and a
+A ring of eight snowy peaks around a tall dark central mountain. A giant white skull sits set into the summit:
+the hillside rises behind it and a garden plateau at mouth level surrounds it, with deep dark eye sockets, scowling brows, cheekbone arches, sutures and fangs. Below the mouth the
+mountain falls away in a sheer, overhung, craggy drop with rock spires. The plateau has four lit cottages, paths,
+flower beds and lamp posts. A road runs through a gap in the ring to a base camp, and a
 powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `release/Skull-Mountain-Test-v4.mcworld` | Copy of your world with the build already placed |
-| `release/SkullMountain-v1.3.0.mcpack` | Behavior pack that places the build anywhere with one command |
+| `release/Skull-Mountain-Test-v5.mcworld` | Copy of your world with the build already placed |
+| `release/SkullMountain-v1.4.0.mcpack` | Behavior pack that places the build anywhere with one command |
 | `previews/` | Pictures rendered from the generator (top view, views, skull face, floor plans, side cut, track profile) |
 
 ## In the test world
@@ -40,7 +40,7 @@ powered mine-cart track climbs from the camp to the skull's mouth.
 
 ## Placing it in another world
 
-1. Import `SkullMountain-v1.3.0.mcpack` and turn it on in the world's **Behavior Packs**.
+1. Import `SkullMountain-v1.4.0.mcpack` and turn it on in the world's **Behavior Packs**.
 2. Turn on cheats.
 3. Stand where the centre should go and run `/scriptevent skullmtn:place`. You can also run `/scriptevent skullmtn:place <x> <y> <z> [rotation]`, where y is the ground height. `~` works for any of x, y and z.
 4. Rotation `0` puts the road on the south side. `90`, `180` and `270` turn the whole build clockwise.
