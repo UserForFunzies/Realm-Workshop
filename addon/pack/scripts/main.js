@@ -2,6 +2,7 @@
 //   /scriptevent skullmtn:place      Skull Mountain
 //   /scriptevent castle:place        Royal Castle
 //   /scriptevent wizard:place        Wizard's Tower
+//   /scriptevent shire:place         Hobbit Village
 // Each takes the same arguments:
 //   (nothing)                 centre on where you stand, entrance facing south
 //   <rot>                     rot = 0, 90, 180 or 270 (turns the build: 0 south, 90 west, 180 north, 270 east)
