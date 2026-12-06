@@ -12,7 +12,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-VERSION = [2, 3, 0]
+VERSION = [2, 3, 1]
 work, rel = sys.argv[1], sys.argv[2]
 reuse = "--reuse" in sys.argv
 

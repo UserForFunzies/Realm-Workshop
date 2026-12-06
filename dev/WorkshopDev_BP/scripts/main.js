@@ -1,6 +1,6 @@
 // Workshop dev tools: only used on the sandbox server, never shipped to the Realm.
 // Console: scriptevent ws:<command> <args>. Results are logged as lines starting with "WS|".
-import { system, world } from "@minecraft/server";
+import { BlockPermutation, system, world } from "@minecraft/server";
 import { SAMPLES, SPOTS, START, TRACK } from "./testdata.js";
 import { MOBTEST } from "./mobtest.js";
 
@@ -156,7 +156,7 @@ async function light() {
 // then kill them and count the loot that the hoppers move into the chests.
 async function mobtest() {
   const dim = ov();
-  const { spawns, chests, box, lift } = MOBTEST;
+  const { spawns, chests, box, lift, down, dry } = MOBTEST;
   await withArea("ws_mob", box[0], box[1], box[2], box[3], async () => {
     if (lift) {
       const pig = dim.spawnEntity("minecraft:pig", { x: lift[0] + 0.5, y: lift[1], z: lift[2] + 0.5 });
@@ -167,6 +167,19 @@ async function mobtest() {
         out("MOB", "pig in lift", `t=${(t + 1) * 2}s`, `y=${Math.floor(pig.location.y)}`);
       }
       pig.remove();
+    }
+    if (down) {
+      const pig = dim.spawnEntity("minecraft:pig", { x: down[0] + 0.5, y: down[1], z: down[2] + 0.5 });
+      for (let t = 0; t < 6; t++) {
+        await system.waitTicks(40);
+        out("MOB", "pig in drop column", `t=${(t + 1) * 2}s`, `y=${Math.floor(pig.location.y)}`);
+      }
+      pig.remove();
+    }
+    if (dry) {
+      await system.waitTicks(100);
+      const wet = dry.filter(([x, y, z]) => dim.getBlock({ x, y, z })?.typeId === "minecraft:water");
+      out("MOB", "water outside the columns:", wet.length, wet.slice(0, 5).map((p) => p.join(",")).join(" "));
     }
     const mobs = spawns.map(([x, y, z], i) => {
       const e = dim.spawnEntity("minecraft:zombie", { x: x + 0.5, y, z: z + 0.5 });
@@ -199,6 +212,28 @@ async function mobtest() {
     out("MOB", "items in chests", items);
   });
   out("MOB", "done");
+}
+
+// Which edge of the block does an open trapdoor's panel sit on, for each direction value?
+async function trapprobe() {
+  const dim = ov();
+  const base = { x: 0, y: 200, z: 0 };
+  await withArea("ws_trap", -2, -2, 8, 2, async () => {
+    for (let d = 0; d < 4; d++) {
+      for (const up of [false, true]) {
+        const at = { x: base.x + d * 2, y: base.y, z: base.z + (up ? 0 : 0) };
+        dim.getBlock(at).setPermutation(BlockPermutation.resolve("minecraft:trapdoor", { direction: d, open_bit: true, upside_down_bit: up }));
+        const hits = [];
+        for (const [name, ox, oz] of [["W", 0.06, 0.5], ["E", 0.94, 0.5], ["N", 0.5, 0.06], ["S", 0.5, 0.94]]) {
+          const h = dim.getBlockFromRay({ x: at.x + ox, y: at.y + 1.5, z: at.z + oz }, { x: 0, y: -1, z: 0 }, { maxDistance: 1.4 });
+          if (h && h.block.y === at.y) hits.push(name);
+        }
+        out("TRAP", `direction=${d}`, `upside=${up}`, `panel on: ${hits.join(",") || "?"}`);
+        dim.getBlock(at).setType("minecraft:air");
+      }
+    }
+  });
+  out("TRAP", "done");
 }
 
 // Ride test: an empty minecart is launched from the base station and followed until it stops.
@@ -270,6 +305,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     else if (cmd === "check") await check();
     else if (cmd === "light") await light();
     else if (cmd === "mobtest") await mobtest();
+    else if (cmd === "trapprobe") await trapprobe();
     else if (cmd === "setblock") {
       const [x, y, z] = a;
       const id = e.message.trim().split(/\s+/)[3];

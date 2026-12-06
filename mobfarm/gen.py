@@ -23,14 +23,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "skull_mountain"))
 from lib import AIR, VOID, Palette, write_mcstructure  # noqa: E402
 
-N, H, Y0, C = 32, 92, 4, 16
+N, H, Y0, C = 32, 100, 4, 16
 P = Palette()
 G = np.zeros((N, H, N), dtype=np.uint16)
 LQ = np.zeros((N, H, N), dtype=np.uint16)  # waterlogged layer (bubble columns sit in water)
 B = lambda n, **s: P(n, **s)  # noqa: E731
 
-F_LAYERS = [70, 73, 76, 79]
-ROOF = 82
+F_LAYERS = [70, 74, 78, 82, 86]  # 5 layers, all inside the 24-44 block spawning shell around the AFK spot
+ROOF = F_LAYERS[-1] + 3
 F0 = F_LAYERS[0]
 K = F0 - 23  # hopper level: mobs land with their feet at K + 1, 22 blocks under the cobweb
 ROOM = K - 1  # kill room floor
@@ -66,41 +66,71 @@ def d(dx, dz):
 
 
 # ---------------------------------------------------------------- spawning platform
+# Grid offsets: the 2x2 drop shaft is at dx, dz in {-1, 0}; the floor runs from -9 to 8 (18 x 18).
+LO, HI = -9, 8
+TRAP = {d: B("trapdoor", direction=v, open_bit=True, upside_down_bit=False) for d, v in (("W", 0), ("E", 1), ("N", 2), ("S", 3))}
+FLAT_TRAP = B("trapdoor", direction=0, open_bit=False, upside_down_bit=False)  # closed, lying on the floor
+
+
+def channel(dx, dz):
+    """For a channel cell: (distance from the wall end, the side its trapdoor panel goes on), else None.
+    Channels are 2 wide on the four arms; each trapdoor panel stands on the channel's centre line so
+    nothing blocks mobs stepping in from the floor or swimming along to the shaft."""
+    if dz in (-1, 0) and (dx >= 1 or dx <= -2):
+        dist = (HI - dx) if dx >= 1 else (dx - LO)
+        return dist, ("S" if dz == -1 else "N")
+    if dx in (-1, 0) and (dz >= 1 or dz <= -2):
+        dist = (HI - dz) if dz >= 1 else (dz - LO)
+        return dist, ("E" if dx == -1 else "W")
+    return None
+
+
 def platform():
-    # shell: walls, floors and a roof of deepslate, all dark inside
-    for dx in range(-R_IN - 1, R_IN + 2):
-        for dz in range(-R_IN - 1, R_IN + 2):
+    # shell: walls round the outside, solid between the layers, roof, all dark inside
+    for dx in range(LO - 1, HI + 2):
+        for dz in range(LO - 1, HI + 2):
             x, z = C + dx, C + dz
+            wall = dx in (LO - 1, HI + 1) or dz in (LO - 1, HI + 1)
             for rel in range(F0 - 1, ROOF + 1):
-                if d(dx, dz) == R_IN + 1 or rel in (F0 - 1, ROOF) or rel in F_LAYERS:
-                    put(x, rel, z, DSB if d(dx, dz) == R_IN + 1 else DT)
-                else:
+                if wall:
+                    put(x, rel, z, DSB)
+                elif any(rel == f + 1 or rel == f + 2 for f in F_LAYERS):
                     put(x, rel, z, AIR)
+                else:
+                    put(x, rel, z, DT)
             put(x, ROOF + 1, z, SLAB)  # nothing spawns on the roof
     for f in F_LAYERS:
-        for dx in range(-R_IN, R_IN + 1):
-            for dz in range(-R_IN, R_IN + 1):
+        for dx in range(LO, HI + 1):
+            for dz in range(LO, HI + 1):
                 x, z = C + dx, C + dz
-                if d(dx, dz) <= 1:
+                if dx in (-1, 0) and dz in (-1, 0):
                     put(x, f, z, AIR)  # the drop shaft
                     continue
-                along = abs(dx) if dz == 0 else (abs(dz) if dx == 0 else None)
-                if along is not None and along >= 2:
-                    # 1-deep water channel: a source at the wall, flowing 7 blocks to the shaft's edge
-                    depth = R_IN - along
-                    put(x, f, z, B("water", liquid_depth=depth))
-                    put(x, f - 1, z, DT)
-    # the shaft through the bottom of the platform down to the kill pit, with the cobweb brake
-    for dx in range(-1, 2):
-        for dz in range(-1, 2):
+                ch = channel(dx, dz)
+                if ch:
+                    dist, side = ch
+                    # water at floor level: a source at the wall, flowing 7 blocks to the shaft's edge
+                    put(x, f, z, B("water", liquid_depth=min(7, dist)))
+                    put(x, f + 1, z, TRAP[side])  # open trapdoor: mobs think it's floor and step in
+                elif (dx + dz) % 2 == 0:
+                    put(x, f + 1, z, FLAT_TRAP)  # checkerboard: no 2x2 space, so no spiders
+        # the shaft is open through every layer above the bottom one
+        for dx in (-1, 0):
+            for dz in (-1, 0):
+                for rel in range(f, f + 3):
+                    put(C + dx, rel, C + dz, AIR)
+                if f != F_LAYERS[-1]:
+                    put(C + dx, f + 3, C + dz, AIR)
+    # the cobweb brake at the bottom layer, then the shaft down to the pit
+    for dx in (-1, 0):
+        for dz in (-1, 0):
             put(C + dx, F0, C + dz, B("web"))
-            put(C + dx, F0 - 1, C + dz, AIR)
-            for rel in range(K + 1, F0 - 1):
+            for rel in range(K + 1, F0):
                 put(C + dx, rel, C + dz, AIR)
-    for dx in range(-2, 3):
-        for dz in range(-2, 3):
-            if d(dx, dz) == 2:
-                for rel in range(K, F0 - 1):
+    for dx in range(-2, 2):
+        for dz in range(-2, 2):
+            if dx in (-2, 1) or dz in (-2, 1):
+                for rel in range(K, F0):
                     put(C + dx, rel, C + dz, DSB if rel % 6 else SB)
 
 
@@ -116,13 +146,13 @@ def kill_room():
                     put(x, rel, z, wallmix(x, rel, z) if edge else (B("spruce_planks") if rel == ROOM else SB))
                 else:
                     put(x, rel, z, AIR)
-            if d(dx, dz) > 2:
+            if not (-2 <= dx <= 1 and -2 <= dz <= 1):
                 put(x, ROOM + 5, z, SLAB)
-    # the pit: 3x3 hoppers with the shaft walls around them
-    for dx in range(-2, 3):
-        for dz in range(-2, 3):
+    # the pit: 2x2 hoppers under the shaft, with walls round it
+    for dx in range(-2, 2):
+        for dz in range(-2, 2):
             x, z = C + dx, C + dz
-            if d(dx, dz) == 2:
+            if dx in (-2, 1) or dz in (-2, 1):
                 for rel in range(ROOM, ROOM + 5):
                     put(x, rel, z, DSB)
             else:
@@ -130,9 +160,9 @@ def kill_room():
                 put(x, ROOM, z, DSB)
                 for rel in range(K + 1, ROOM + 5):
                     put(x, rel, z, AIR)
-    # front of the pit: three chests take the loot, a slit above them at head height to hit through
-    for dx in range(-1, 2):
-        x, z = C + dx, C + 2
+    # front of the pit: chests take the loot, a slit above them at head height to hit through
+    for dx in (-1, 0):
+        x, z = C + dx, C + 1
         put(x, K, z, B("chest", **{"minecraft:cardinal_direction": "south"}))
         put(x, K + 1, z, AIR)
         put(x, K + 2, z, DSB)
@@ -150,10 +180,35 @@ def kill_room():
 
 
 # ---------------------------------------------------------------- elevator tower
+def door(x, rel, z, face):
+    for k, up in ((0, False), (1, True)):
+        put(x, rel + k, z, B("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=up,
+                             **{"minecraft:cardinal_direction": face}))
+
+
+def column(cx, cz, base, drag_down, door_low_x, door_top_x):
+    """A sealed bubble column from rel 1 to K inside glass. Doors (which hold water back) at the bottom
+    and at the top lead out into the tower and the kill room."""
+    for x in (cx - 1, cx, cx + 1):
+        for z in (cz - 1, cz, cz + 1):
+            for rel in range(1, K + 3):
+                if (x, z) != (cx, cz):
+                    put(C + x, rel, C + z, GLASS)
+    put(C + cx, 0, C + cz, B(base))
+    put(C + cx, -1, C + cz, SB)
+    for rel in range(1, K + 1):
+        put(C + cx, rel, C + cz, B("bubble_column", drag_down=drag_down))
+        LQ[C + cx, rel + Y0, C + cz] = B("water", liquid_depth=0)
+    put(C + cx, K + 1, C + cz, B("glass"))
+    put(C + cx, K + 2, C + cz, SB)
+    face = "west" if door_low_x > cx else "east"
+    door(C + door_low_x, 1, C + cz, face)
+    door(C + door_top_x, K if not drag_down else K, C + cz, face)
+
+
 def tower():
-    ex, dx_ = -5, 5  # elevator (up) and drop shaft (down) columns, both at z = 7
+    ex, dx_ = -5, 4  # up (soul sand) and down (magma) columns, both at z = 7
     zc = 7
-    # the tower: from the ground up to the kill room floor
     for x in range(-7, 8):
         for z in range(4, 11):
             edge = x in (-7, 7) or z in (4, 10)
@@ -164,55 +219,28 @@ def tower():
                     put(C + x, rel, C + z, SB)
                 else:
                     put(C + x, rel, C + z, AIR)
-    # pillars under the rest of the kill room
     for (px, pz) in ((-7, -3), (7, -3)):
         for rel in range(-2, ROOM):
             put(C + px, rel, C + pz, DSB)
-    # up: a bubble column over soul sand, in glass
-    for x in (ex - 1, ex, ex + 1):
-        for z in (zc - 1, zc, zc + 1):
-            for rel in range(1, ROOM + 3):
-                if (x, z) != (ex, zc):
-                    put(C + x, rel, C + z, GLASS)
-    put(C + ex, 0, C + zc, B("soul_sand"))
-    for rel in range(1, K + 1):
-        put(C + ex, rel, C + zc, B("bubble_column", drag_down=False))
-        LQ[C + ex, rel + Y0, C + zc] = B("water", liquid_depth=0)
-    for rel in (K, K + 1):  # step out into the kill room at the top
-        put(C + ex + 1, rel, C + zc, AIR)
-    put(C + ex, K + 2, C + zc, SB)
-    # down: a straight drop into a pool two blocks deep
-    for x in (dx_ - 1, dx_, dx_ + 1):
-        for z in (zc - 1, zc, zc + 1):
-            for rel in range(1, ROOM + 3):
-                if (x, z) != (dx_, zc):
-                    put(C + x, rel, C + z, GLASS)
-    for rel in range(1, ROOM + 1):
-        put(C + dx_, rel, C + zc, AIR)
-    put(C + dx_, 0, C + zc, B("water", liquid_depth=0))
-    put(C + dx_, -1, C + zc, B("water", liquid_depth=0))
-    put(C + dx_, -2, C + zc, SB)
-    for rel in (K, K + 1):
-        put(C + dx_ - 1, rel, C + zc, AIR)
-    # the way in: a door in the middle of the tower's south wall; the column bottoms open into the tower
+    column(ex, zc, "soul_sand", False, ex + 1, ex + 1)
+    column(dx_, zc, "magma", True, dx_ - 1, dx_ - 1)
     put(C, 1, C + 10, B("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=False,
                         **{"minecraft:cardinal_direction": "north"}))
     put(C, 2, C + 10, B("wooden_door", door_hinge_bit=False, open_bit=False, upper_block_bit=True,
                         **{"minecraft:cardinal_direction": "north"}))
-    for (x, z) in ((ex + 1, zc), (dx_ - 1, zc)):
-        put(C + x, 1, C + z, AIR)
-        put(C + x, 2, C + z, AIR)
     for rel in range(3, ROOM, 6):
         put(C, rel, C + 7, LANTERN)
         put(C, rel - 1, C + 7, SB)
-    # signs of life outside: lanterns on posts at the doors, a flat stone pad
     for x in range(-9, 10):
         for z in range(2, 13):
             put(C + x, 0, C + z, B("polished_andesite") if (x + z) % 2 else B("stone_bricks"))
-    for (x, z) in ((-8, 12), (8, 12), (0, 12)):
+    for (x, z) in ((-8, 12), (8, 12), (2, 12)):
         put(C + x, 1, C + z, B("dark_oak_fence"))
         put(C + x, 2, C + z, B("dark_oak_fence"))
         put(C + x, 3, C + z, LANTERN)
+    # signs over the doors in the room: which column goes up and which goes down
+    put(C + ex + 1, K + 2, C + zc, B("stone_bricks"))
+    put(C + dx_ - 1, K + 2, C + zc, B("stone_bricks"))
 
 
 def validate():
@@ -251,7 +279,7 @@ def main(out):
     man = {"size": [N, H, N], "center": [C, Y0, C], "tiles": tiles, "hang": [], "power": [], "villagers": [], "mobs": [],
            "start": [C, 1, C + 11],
            # blocks the placer sets again after placing, so the game updates them (soul sand starts the bubble column)
-           "refresh": [[C - 5, 0 + Y0, C + 7, "minecraft:soul_sand"]]}
+           "refresh": [[C - 5, 0 + Y0, C + 7, "minecraft:soul_sand"], [C + 4, 0 + Y0, C + 7, "minecraft:magma"]]}
     json.dump(man, open(os.path.join(out, "manifest.json"), "w"))
     np.save(os.path.join(out, "grid.npy"), G)
     json.dump({"palette": [[n, s] for n, s in P.entries]}, open(os.path.join(out, "palette.json"), "w"))
