@@ -12,13 +12,14 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-VERSION = [2, 0, 0]
+VERSION = [2, 1, 0]
 work, rel = sys.argv[1], sys.argv[2]
 reuse = "--reuse" in sys.argv
 
 BUILDS = {
     "skullmtn": {"label": "Skull Mountain", "gen": os.path.join(ROOT, "skull_mountain", "gen.py"), "startLabel": "Mine-cart station"},
     "castle": {"label": "Royal Castle", "gen": os.path.join(ROOT, "castle", "gen.py"), "startLabel": "Bridge"},
+    "wizard": {"label": "Wizard's Tower", "gen": os.path.join(ROOT, "wizard", "gen.py"), "startLabel": "Broken bridge"},
 }
 
 pack = os.path.join(work, "RealmBuilds_BP")
@@ -48,7 +49,7 @@ json.dump({
     "format_version": 2,
     "header": {
         "name": "Realm Builds",
-        "description": f"Skull Mountain (/scriptevent skullmtn:place) and Royal Castle (/scriptevent castle:place). v{v}",
+        "description": f"Skull Mountain (skullmtn:place), Royal Castle (castle:place), Wizard's Tower (wizard:place). v{v}",
         "uuid": "9d3c6a1e-2b7f-4e58-8a90-1c2d3e4f5a61",
         "version": VERSION,
         "min_engine_version": [1, 26, 60],

@@ -1,6 +1,7 @@
 // Realm Builds placer. One command per build:
 //   /scriptevent skullmtn:place      Skull Mountain
 //   /scriptevent castle:place        Royal Castle
+//   /scriptevent wizard:place        Wizard's Tower
 // Each takes the same arguments:
 //   (nothing)                 centre on where you stand, entrance facing south
 //   <rot>                     rot = 0, 90, 180 or 270 (turns the build: 0 south, 90 west, 180 north, 270 east)
