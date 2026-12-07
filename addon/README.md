@@ -1,6 +1,6 @@
 # Realm Builds add-on
 
-One behavior pack with every build. Import `release/RealmBuilds-v2.3.1.mcpack`, turn it on (cheats on), then:
+One behavior pack with every build. Import `release/RealmBuilds-v2.3.2.mcpack`, turn it on (cheats on), then:
 
 - `/scriptevent skullmtn:place` Skull Mountain (see ../skull_mountain)
 - `/scriptevent castle:place` Royal Castle (see ../castle)

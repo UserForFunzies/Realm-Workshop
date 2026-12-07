@@ -1,14 +1,16 @@
 """Mob farm generator.
 
 Layout (rel heights above the ground you place it on, centre column = the drop shaft):
-  - Spawning platform: 4 dark layers (floors at 70, 73, 76, 79), 19x19 inside, 2 blocks of air per
-    layer so zombies, skeletons, creepers and spiders spawn but endermen don't. Each layer has four
-    1-deep water channels running from the walls to the 3x3 drop shaft in the middle.
-  - A cobweb at the bottom layer catches every mob, so they all fall exactly 22 blocks from there:
-    fall damage leaves zombies, skeletons and creepers on 1 HP (spiders die). One hit kills them.
-  - Kill room (floor 46): the mobs land on 9 hoppers in a 3x3 pit; you hit them through a slit at
-    head height. The hoppers pass the loot into 3 chests in front of you.
-  - Water elevator up (bubble column over soul sand) and a water drop back down, in a tower.
+  - Spawning platform: 4 dark layers (floor blocks at 71, 76, 81, 86), 18x18 inside, 2 blocks of air
+    per layer (no endermen) and 2 solid blocks between layers. Four 2-wide water channels run from the
+    walls to a 2x2 drop shaft in the middle. Each channel cell has its water one block down and an open
+    trapdoor hanging against the side of the floor block next to it, so mobs walk off and drop in.
+    A carpet checkerboard leaves no 2x2 space for spiders (mobs won't cross closed trapdoors in Bedrock).
+  - Vines on the shaft walls under the bottom layer reset the fall, so every mob falls 21 blocks from
+    there and lands on a few HP. One hit kills them.
+  - Kill room (floor 46): the mobs land on 4 hoppers in a 2x2 pit; you hit them through a slit at
+    head height. The hoppers pass the loot into 2 chests in front of you.
+  - Sealed bubble columns up (soul sand) and down (magma), in a tower.
 The roof and every outside top surface are slabs, so nothing spawns outside.
 
 Usage: python gen.py <out dir>
@@ -29,10 +31,10 @@ G = np.zeros((N, H, N), dtype=np.uint16)
 LQ = np.zeros((N, H, N), dtype=np.uint16)  # waterlogged layer (bubble columns sit in water)
 B = lambda n, **s: P(n, **s)  # noqa: E731
 
-F_LAYERS = [70, 74, 78, 82, 86]  # 5 layers, all inside the 24-44 block spawning shell around the AFK spot
+F_LAYERS = [71, 76, 81, 86]  # 4 layers, 5 apart, all inside the 24-44 block spawning shell around the AFK spot
 ROOF = F_LAYERS[-1] + 3
 F0 = F_LAYERS[0]
-K = F0 - 23  # hopper level: mobs land with their feet at K + 1, 22 blocks under the cobweb
+K = F0 - 24  # hopper level: mobs land with their feet at K + 1, 21 blocks under the vines (at F0 - 2)
 ROOM = K - 1  # kill room floor
 R_IN = 9  # platform inside half-size
 SB, MSB, CSB = B("stone_bricks"), B("mossy_stone_bricks"), B("cracked_stone_bricks")
@@ -69,29 +71,31 @@ def d(dx, dz):
 # Grid offsets: the 2x2 drop shaft is at dx, dz in {-1, 0}; the floor runs from -9 to 8 (18 x 18).
 LO, HI = -9, 8
 TRAP = {d: B("trapdoor", direction=v, open_bit=True, upside_down_bit=False) for d, v in (("W", 0), ("E", 1), ("N", 2), ("S", 3))}
-FLAT_TRAP = B("trapdoor", direction=0, open_bit=False, upside_down_bit=False)  # closed, lying on the floor
+CARPET = B("gray_carpet")  # checkerboard: mobs walk over carpet (they won't cross closed trapdoors in Bedrock)
 
 
 def channel(dx, dz):
-    """For a channel cell: (distance from the wall end, the side its trapdoor panel goes on), else None.
-    Channels are 2 wide on the four arms; each trapdoor panel stands on the channel's centre line so
-    nothing blocks mobs stepping in from the floor or swimming along to the shaft."""
+    """For a channel cell: (distance from the wall end, the side the floor is on), else None.
+    Channels are 2 wide on the four arms. The trapdoor in each cell hangs off the floor block beside it."""
     if dz in (-1, 0) and (dx >= 1 or dx <= -2):
         dist = (HI - dx) if dx >= 1 else (dx - LO)
-        return dist, ("S" if dz == -1 else "N")
+        return dist, ("N" if dz == -1 else "S")
     if dx in (-1, 0) and (dz >= 1 or dz <= -2):
         dist = (HI - dz) if dz >= 1 else (dz - LO)
-        return dist, ("E" if dx == -1 else "W")
+        return dist, ("W" if dx == -1 else "E")
     return None
 
 
 def platform():
-    # shell: walls round the outside, solid between the layers, roof, all dark inside
+    """Each layer: floor block at f (mobs walk at f + 1), 2 blocks of air, then 2 solid blocks before the
+    next layer. Channel cells have the water one block down (f - 1) and, at floor level (f), an open
+    trapdoor hanging down against the side of the floor block next to it: mobs take it for floor, step
+    on and drop into the water, which carries them to the shaft."""
     for dx in range(LO - 1, HI + 2):
         for dz in range(LO - 1, HI + 2):
             x, z = C + dx, C + dz
             wall = dx in (LO - 1, HI + 1) or dz in (LO - 1, HI + 1)
-            for rel in range(F0 - 1, ROOF + 1):
+            for rel in range(F0 - 2, ROOF + 1):
                 if wall:
                     put(x, rel, z, DSB)
                 elif any(rel == f + 1 or rel == f + 2 for f in F_LAYERS):
@@ -103,34 +107,28 @@ def platform():
         for dx in range(LO, HI + 1):
             for dz in range(LO, HI + 1):
                 x, z = C + dx, C + dz
-                if dx in (-1, 0) and dz in (-1, 0):
-                    put(x, f, z, AIR)  # the drop shaft
-                    continue
                 ch = channel(dx, dz)
                 if ch:
                     dist, side = ch
-                    # water at floor level: a source at the wall, flowing 7 blocks to the shaft's edge
-                    put(x, f, z, B("water", liquid_depth=min(7, dist)))
-                    put(x, f + 1, z, TRAP[side])  # open trapdoor: mobs think it's floor and step in
-                elif (dx + dz) % 2 == 0:
-                    put(x, f + 1, z, FLAT_TRAP)  # checkerboard: no 2x2 space, so no spiders
-        # the shaft is open through every layer above the bottom one
-        for dx in (-1, 0):
-            for dz in (-1, 0):
-                for rel in range(f, f + 3):
-                    put(C + dx, rel, C + dz, AIR)
-                if f != F_LAYERS[-1]:
-                    put(C + dx, f + 3, C + dz, AIR)
-    # the cobweb brake at the bottom layer, then the shaft down to the pit
+                    put(x, f - 1, z, B("water", liquid_depth=min(7, dist)))
+                    put(x, f, z, TRAP[side])
+                    put(x, f - 2, z, DT)
+                elif not (dx in (-1, 0) and dz in (-1, 0)) and (dx + dz) % 2 == 0:
+                    put(x, f + 1, z, CARPET)  # checkerboard: no 2x2 space, so far fewer spiders
+    # the shaft: open from the top layer down to the vines, then down to the pit
     for dx in (-1, 0):
         for dz in (-1, 0):
-            put(C + dx, F0, C + dz, B("web"))
-            for rel in range(K + 1, F0):
+            for rel in range(F0 - 1, F_LAYERS[-1] + 3):
                 put(C + dx, rel, C + dz, AIR)
+            for rel in range(K + 1, F0 - 1):
+                put(C + dx, rel, C + dz, AIR)
+            # vines on the shaft walls: falling through them resets the fall (a cobweb did too, but held mobs ~30 s)
+            bits = (2 if dx == -1 else 8) | (4 if dz == -1 else 1)
+            put(C + dx, F0 - 2, C + dz, B("vine", vine_direction_bits=bits))
     for dx in range(-2, 2):
         for dz in range(-2, 2):
             if dx in (-2, 1) or dz in (-2, 1):
-                for rel in range(K, F0):
+                for rel in range(K, F0 - 2):
                     put(C + dx, rel, C + dz, DSB if rel % 6 else SB)
 
 
@@ -284,7 +282,7 @@ def main(out):
     np.save(os.path.join(out, "grid.npy"), G)
     json.dump({"palette": [[n, s] for n, s in P.entries]}, open(os.path.join(out, "palette.json"), "w"))
     json.dump({"C": C, "Y0": Y0, "K": K, "F": F_LAYERS, "ROOM": ROOM}, open(os.path.join(out, "info.json"), "w"))
-    print("done: tiles", len(tiles), "hoppers at rel", K, "cobweb at", F0)
+    print("done: tiles", len(tiles), "hoppers at rel", K, "vines at", F0 - 2)
 
 
 if __name__ == "__main__":
